@@ -1,0 +1,25 @@
+{
+  "name": "@keepsake/api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "build": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "deploy": "wrangler deploy",
+    "db:migrate:local": "wrangler d1 migrations apply keepsake --local",
+    "db:migrate:remote": "wrangler d1 migrations apply keepsake --remote",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@keepsake/shared": "*",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250214.0",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.7",
+    "wrangler": "^3.109.2"
+  }
+}

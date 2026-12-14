@@ -1,0 +1,34 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "keepsake-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "observability": {
+    "enabled": true
+  },
+  // Public non-secret variables only.
+  // Add TURNSTILE_SECRET via: npx wrangler secret put TURNSTILE_SECRET
+  "vars": {
+    "APP_ENV": "production",
+    "ALLOWED_ORIGINS": "https://eviiius.github.io,http://localhost:5173,http://127.0.0.1:5173"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "keepsake",
+      // Replace with your real database_id from `npx wrangler d1 create keepsake`
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ]
+  // Optional private R2 bucket (requires R2 activated on Cloudflare account).
+  // When omitted, Keepsake stores compressed derivatives safely inside D1 (`media_objects` / `media_chunks`)
+  // within Cloudflare D1's $0 card-free 5 GB free tier.
+  // "r2_buckets": [
+  //   {
+  //     "binding": "MEDIA_BUCKET",
+  //     "bucket_name": "keepsake-media-private"
+  //   }
+  // ]
+}
