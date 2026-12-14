@@ -2,7 +2,7 @@ import {
   KEEPSAKE_LIMITS,
   PRIVACY_UPLOAD_NOTICE,
 } from '@keepsake/shared';
-import { Camera, ImagePlus, Loader2, ShieldCheck, X } from 'lucide-react';
+import { Camera, ImagePlus, Loader2, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useFocusTrap } from '../accessibility/hooks';
 import { getSavedGuestAlias, saveGuestAlias } from '../backend/runtime';
@@ -24,7 +24,8 @@ export function UploadSheet({ open, reducedMotion }: UploadSheetProps) {
   const submitUpload = useKeepsakeStore((s) => s.submitUpload);
 
   const trapRef = useFocusTrap(open);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const libraryInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
 
   const [derivatives, setDerivatives] = useState<ProcessedImageDerivatives | null>(
     null
@@ -91,13 +92,12 @@ export function UploadSheet({ open, reducedMotion }: UploadSheetProps) {
         },
         reducedMotion
       );
-      // Hand off preview URL ownership to store's arrival animation
       setDerivatives(null);
     } catch (err) {
       setError(
         err instanceof Error
           ? err.message
-          : 'Upload did not complete. Please try again.'
+          : 'Upload did not complete. Please check your connection and try again.'
       );
       setSubmitting(false);
     }
@@ -107,7 +107,7 @@ export function UploadSheet({ open, reducedMotion }: UploadSheetProps) {
 
   return (
     <div
-      className="sheet-backdrop"
+      className="sheet-backdrop sheet-backdrop-mobile-bottom"
       role="presentation"
       onClick={(e) => {
         if (e.target === e.currentTarget && !isBusy) cancelUpload();
@@ -121,13 +121,15 @@ export function UploadSheet({ open, reducedMotion }: UploadSheetProps) {
         aria-labelledby="upload-dialog-title"
         tabIndex={-1}
       >
+        <div className="sheet-drag-handle" aria-hidden="true" />
+
         <div className="dialog-header">
           <div>
             <h2 id="upload-dialog-title" className="dialog-title">
               Add a memory
             </h2>
             <p className="dialog-subtitle">
-              Place a photo inside the snow globe
+              Snap a moment or pick a photo — it lands right inside the snow globe
             </p>
           </div>
           <button
@@ -142,8 +144,24 @@ export function UploadSheet({ open, reducedMotion }: UploadSheetProps) {
         </div>
 
         <form onSubmit={handleSubmit} className="upload-form">
+          {/* Direct camera capture input (1-tap rear camera on mobile phones) */}
           <input
-            ref={fileInputRef}
+            ref={cameraInputRef}
+            id="keepsake-camera-input"
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="sr-only"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              void handleFilePicked(file);
+              e.target.value = '';
+            }}
+          />
+
+          {/* Standard photo library / file picker input */}
+          <input
+            ref={libraryInputRef}
             id="keepsake-photo-input"
             type="file"
             accept="image/jpeg,image/png,image/webp,image/*"
@@ -156,34 +174,43 @@ export function UploadSheet({ open, reducedMotion }: UploadSheetProps) {
           />
 
           {!derivatives ? (
-            <div className="upload-dropzone">
-              <button
-                type="button"
-                className="upload-pick-btn"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={isBusy}
-                data-testid="choose-photo-button"
-              >
-                {processing ? (
-                  <>
-                    <Loader2 size={24} className="spin" />
-                    <span>Preparing privacy-safe copy…</span>
-                  </>
-                ) : (
-                  <>
-                    <span className="upload-icon-cluster" aria-hidden="true">
-                      <Camera size={22} />
-                      <ImagePlus size={22} />
+            <div className="upload-capture-grid">
+              {processing ? (
+                <div className="upload-processing-box" role="status">
+                  <Loader2 size={24} className="spin" />
+                  <span>Preparing privacy-safe Polaroid…</span>
+                </div>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="capture-choice-btn is-camera"
+                    onClick={() => cameraInputRef.current?.click()}
+                    disabled={isBusy}
+                    data-testid="take-photo-button"
+                  >
+                    <span className="capture-choice-icon" aria-hidden="true">
+                      <Camera size={24} />
                     </span>
-                    <span className="upload-pick-title">
-                      Take or choose a photo
+                    <span className="capture-choice-title">Take Photo</span>
+                    <span className="capture-choice-hint">Open camera</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="capture-choice-btn"
+                    onClick={() => libraryInputRef.current?.click()}
+                    disabled={isBusy}
+                    data-testid="choose-photo-button"
+                  >
+                    <span className="capture-choice-icon" aria-hidden="true">
+                      <ImagePlus size={24} />
                     </span>
-                    <span className="upload-pick-hint">
-                      JPEG, PNG, or WebP · resized on your device
-                    </span>
-                  </>
-                )}
-              </button>
+                    <span className="capture-choice-title">Photo Library</span>
+                    <span className="capture-choice-hint">Choose existing</span>
+                  </button>
+                </>
+              )}
             </div>
           ) : (
             <div className="upload-preview-wrap">
@@ -195,17 +222,27 @@ export function UploadSheet({ open, reducedMotion }: UploadSheetProps) {
                 />
                 <div className="polaroid-preview-meta">
                   <span>
-                    {derivatives.displayWidth}×{derivatives.displayHeight} ·{' '}
-                    {Math.round(derivatives.displayBlob.size / 1024)} KB
+                    Ready · {Math.round(derivatives.displayBlob.size / 1024)} KB
                   </span>
-                  <button
-                    type="button"
-                    className="text-link-btn"
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={isBusy}
-                  >
-                    Change photo
-                  </button>
+                  <div className="preview-retake-links">
+                    <button
+                      type="button"
+                      className="text-link-btn"
+                      onClick={() => cameraInputRef.current?.click()}
+                      disabled={isBusy}
+                    >
+                      Retake
+                    </button>
+                    <span aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      className="text-link-btn"
+                      onClick={() => libraryInputRef.current?.click()}
+                      disabled={isBusy}
+                    >
+                      Library
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -221,7 +258,7 @@ export function UploadSheet({ open, reducedMotion }: UploadSheetProps) {
               value={caption}
               onChange={(e) => setCaption(e.target.value)}
               maxLength={KEEPSAKE_LIMITS.MAX_CAPTION_LENGTH}
-              placeholder="Warm cocoa after midnight mass…"
+              placeholder="Warm cocoa by the tree…"
               className="text-input"
               disabled={isBusy}
             />
@@ -229,7 +266,7 @@ export function UploadSheet({ open, reducedMotion }: UploadSheetProps) {
 
           <div className="field-group">
             <label htmlFor="memory-alias" className="field-label">
-              Your name or nickname <span className="field-optional">(optional)</span>
+              Your name <span className="field-optional">(optional)</span>
             </label>
             <input
               id="memory-alias"
@@ -246,8 +283,8 @@ export function UploadSheet({ open, reducedMotion }: UploadSheetProps) {
           <p className="privacy-notice">
             <ShieldCheck size={15} aria-hidden="true" />
             <span>
-              {PRIVACY_UPLOAD_NOTICE} Original camera files and EXIF location metadata
-              never leave your device.
+              {PRIVACY_UPLOAD_NOTICE} Original files & EXIF location data stay on your
+              device.
             </span>
           </p>
 
@@ -257,7 +294,7 @@ export function UploadSheet({ open, reducedMotion }: UploadSheetProps) {
             </p>
           )}
 
-          <div className="dialog-actions">
+          <div className="dialog-actions upload-sticky-actions">
             <button
               type="button"
               className="secondary-btn"
@@ -268,7 +305,7 @@ export function UploadSheet({ open, reducedMotion }: UploadSheetProps) {
             </button>
             <button
               type="submit"
-              className="primary-btn"
+              className="primary-btn upload-submit-btn"
               disabled={!derivatives || isBusy}
               data-testid="submit-memory-button"
             >
@@ -278,7 +315,10 @@ export function UploadSheet({ open, reducedMotion }: UploadSheetProps) {
                   <span>Placing in globe…</span>
                 </>
               ) : (
-                'Place in Globe'
+                <>
+                  <Sparkles size={15} />
+                  <span>Place in Globe</span>
+                </>
               )}
             </button>
           </div>
@@ -289,7 +329,7 @@ export function UploadSheet({ open, reducedMotion }: UploadSheetProps) {
 }
 
 /**
- * Frost-white arriving Polaroid overlay that glides toward the snow globe canvas
+ * Dramatic frost-white arriving Polaroid overlay that glides right into the snow globe
  * during the `memory-arrival` choreography.
  */
 export function MemoryArrivalOverlay({ reducedMotion }: { reducedMotion: boolean }) {

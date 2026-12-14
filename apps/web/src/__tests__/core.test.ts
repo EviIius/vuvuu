@@ -95,7 +95,7 @@ describe('image processor dimensions & validation', () => {
     const empty = new File([], 'empty.jpg', { type: 'image/jpeg' });
     expect(() => validateSourceFile(empty)).toThrow(ImageProcessingError);
 
-    const bigBytes = new Uint8Array(16 * 1024 * 1024);
+    const bigBytes = new Uint8Array(26 * 1024 * 1024);
     const huge = new File([bigBytes], 'huge.jpg', { type: 'image/jpeg' });
     expect(() => validateSourceFile(huge)).toThrow(ImageProcessingError);
   });

@@ -1617,6 +1617,146 @@ input:focus-visible {
   }
 }
 
+/* ==========================================================================
+   Enhanced Mobile Camera Capture, Whisper Hint & Actionable Toast
+   ========================================================================== */
+
+.globe-whisper-hint {
+  margin: 0;
+  padding: 5px 14px;
+  border-radius: var(--radius-pill);
+  background: rgba(252, 250, 246, 0.72);
+  border: 1px solid var(--border-hairline);
+  color: var(--ink-secondary);
+  font-size: 0.78rem;
+  letter-spacing: 0.01em;
+  text-align: center;
+  pointer-events: none;
+}
+
+.globe-whisper-hint strong {
+  color: var(--pine);
+  font-weight: 600;
+}
+
+.toast-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.toast-action-btn {
+  padding: 4px 11px;
+  border-radius: var(--radius-pill);
+  border: none;
+  background: var(--amber);
+  color: #261a10;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.toast-action-btn:hover {
+  background: #e8b062;
+}
+
+.sheet-drag-handle {
+  display: none;
+}
+
+.upload-capture-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.upload-processing-box {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 28px 16px;
+  border-radius: 16px;
+  border: 1.5px dashed var(--border-strong);
+  background: rgba(250, 247, 240, 0.8);
+  color: var(--ink-secondary);
+  font-size: 0.88rem;
+}
+
+.capture-choice-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 126px;
+  padding: 18px 12px;
+  border-radius: 16px;
+  border: 1.5px solid var(--border-strong);
+  background: rgba(250, 247, 240, 0.85);
+  color: var(--ink-primary);
+  cursor: pointer;
+  transition: transform 160ms ease, background-color 160ms ease, border-color 160ms ease;
+}
+
+.capture-choice-btn.is-camera {
+  border-color: rgba(31, 61, 49, 0.36);
+  background: rgba(31, 61, 49, 0.06);
+}
+
+.capture-choice-btn:hover:not(:disabled) {
+  background: #ffffff;
+  border-color: var(--pine);
+  transform: translateY(-2px);
+}
+
+.capture-choice-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: #ffffff;
+  color: var(--pine);
+  box-shadow: 0 4px 12px rgba(42, 28, 19, 0.08);
+}
+
+.capture-choice-btn.is-camera .capture-choice-icon {
+  background: var(--pine);
+  color: var(--snow);
+}
+
+.capture-choice-title {
+  font-weight: 600;
+  font-size: 0.92rem;
+}
+
+.capture-choice-hint {
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+}
+
+.preview-retake-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.auth-image-fallback {
+  flex-direction: column;
+  gap: 8px;
+}
+
+.turnstile-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
 @media (max-width: 600px) {
   .top-bar {
     padding: max(14px, env(safe-area-inset-top)) 14px 0;
@@ -1636,6 +1776,7 @@ input:focus-visible {
     flex: 1;
     flex-direction: column;
     gap: 3px;
+    min-height: 50px;
     padding: 8px 6px;
     font-size: 0.72rem;
   }
@@ -1647,12 +1788,57 @@ input:focus-visible {
     font-size: 0.65rem;
   }
 
+  .sheet-backdrop-mobile-bottom {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .sheet-backdrop-mobile-bottom .upload-dialog {
+    max-width: 100%;
+    max-height: 90dvh;
+    border-radius: 24px 24px 0 0;
+    padding: 12px 18px max(20px, calc(env(safe-area-inset-bottom) + 14px));
+    animation: slideUpSheet 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .sheet-drag-handle {
+    display: block;
+    width: 38px;
+    height: 4px;
+    margin: 0 auto 12px;
+    border-radius: 99px;
+    background: rgba(75, 51, 37, 0.22);
+  }
+
+  .upload-sticky-actions {
+    position: sticky;
+    bottom: 0;
+    padding-top: 10px;
+    background: linear-gradient(to top, #fdfbf7 75%, rgba(253, 251, 247, 0));
+  }
+
+  .upload-submit-btn {
+    flex: 1;
+    min-height: 46px;
+  }
+
   .frosted-dialog {
     padding: 18px 16px 20px;
   }
 
   .field-row {
     grid-template-columns: 1fr;
+  }
+}
+
+@keyframes slideUpSheet {
+  from {
+    opacity: 0;
+    transform: translateY(48px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 

@@ -169,6 +169,38 @@ export class ApiClientError extends Error {
   }
 }
 
+async function fetchWithRetry(
+  input: string,
+  init: RequestInit = {},
+  maxAttempts = 3
+): Promise<Response> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const res = await fetch(input, init);
+      const isTransient =
+        res.status === 408 ||
+        res.status === 502 ||
+        res.status === 503 ||
+        res.status === 504;
+      if (!isTransient || attempt === maxAttempts) {
+        return res;
+      }
+    } catch (err) {
+      lastError = err;
+      if (attempt === maxAttempts) {
+        throw new ApiClientError(
+          0,
+          'NETWORK_ERROR',
+          'Connection interrupted. Please check your signal and try again.'
+        );
+      }
+    }
+    await new Promise((r) => setTimeout(r, 350 * 2 ** (attempt - 1)));
+  }
+  throw lastError;
+}
+
 export class CloudflareApiClient implements KeepsakeDataClient {
   readonly mode: RuntimeMode = 'shared';
   private readonly baseUrl: string;
@@ -182,7 +214,7 @@ export class CloudflareApiClient implements KeepsakeDataClient {
     path: string,
     init: RequestInit = {}
   ): Promise<T> {
-    const res = await fetch(`${this.baseUrl}${path}`, init);
+    const res = await fetchWithRetry(`${this.baseUrl}${path}`, init);
     let data: unknown = null;
     try {
       data = await res.json();
@@ -261,7 +293,7 @@ export class CloudflareApiClient implements KeepsakeDataClient {
     });
 
     const uploadPart = async (variant: 'display' | 'thumb', blob: Blob) => {
-      const res = await fetch(
+      const res = await fetchWithRetry(
         `${this.baseUrl}/v1/events/${encodeURIComponent(publicId)}/memories/${encodeURIComponent(init.memoryId)}/${variant}`,
         {
           method: 'PUT',
@@ -395,7 +427,7 @@ export class CloudflareApiClient implements KeepsakeDataClient {
     const cacheKey = `${memory.id}:${variant}`;
     return this.mediaCache.getOrLoad(cacheKey, async () => {
       const path = variant === 'display' ? memory.displayPath : memory.thumbPath;
-      const res = await fetch(`${this.baseUrl}${path}`, {
+      const res = await fetchWithRetry(`${this.baseUrl}${path}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) {

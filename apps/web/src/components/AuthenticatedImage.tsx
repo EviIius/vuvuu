@@ -1,3 +1,4 @@
+import { RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { MemoryRecord } from '@keepsake/shared';
 import { formatMemoryAltText } from '../accessibility/hooks';
@@ -18,6 +19,7 @@ export function AuthenticatedImage({
 }: AuthenticatedImageProps) {
   const [src, setSrc] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -36,12 +38,27 @@ export function AuthenticatedImage({
     return () => {
       active = false;
     };
-  }, [memory, variant, token]);
+  }, [memory, variant, token, attempt]);
 
   if (failed) {
     return (
-      <div className={`auth-image-fallback ${className ?? ''}`} role="img" aria-label={formatMemoryAltText(memory)}>
-        <span>Photo unavailable</span>
+      <div
+        className={`auth-image-fallback ${className ?? ''}`}
+        role="img"
+        aria-label={formatMemoryAltText(memory)}
+      >
+        <span>Photo could not load</span>
+        <button
+          type="button"
+          className="ghost-pill-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            setAttempt((n) => n + 1);
+          }}
+        >
+          <RefreshCw size={13} />
+          <span>Retry</span>
+        </button>
       </div>
     );
   }

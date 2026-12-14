@@ -1,5 +1,5 @@
 import { useFrame } from '@react-three/fiber';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import type { MemoryRecord } from '@keepsake/shared';
 import type { ThemeConfig, VisualQuality } from '../themes/registry';
@@ -20,7 +20,7 @@ interface MemoryOrbitProps {
 }
 
 /**
- * Warm golden sparkle trail that guides a newly uploaded photo into the globe.
+ * Warm golden sparkle trail that guides a newly uploaded photo right into the front hero slot.
  */
 function ArrivalSparkleTrail({
   active,
@@ -29,7 +29,7 @@ function ArrivalSparkleTrail({
   active: boolean;
   reducedMotion: boolean;
 }) {
-  const count = 36;
+  const count = 48;
   const pointsRef = useRef<THREE.Points>(null);
   const startRef = useRef<number | null>(null);
   const sprite = useMemo(() => createSnowflakeSpriteTexture(), []);
@@ -53,17 +53,17 @@ function ArrivalSparkleTrail({
     }
     const t = state.clock.elapsedTime;
     if (startRef.current === null) startRef.current = t;
-    const progress = Math.min(1, (t - startRef.current) / 1.2);
+    const progress = Math.min(1, (t - startRef.current) / 1.25);
     const pos = geometry.attributes.position as THREE.BufferAttribute;
     const arr = pos.array as Float32Array;
 
     for (let i = 0; i < count; i += 1) {
-      const frac = Math.max(0, progress - i * 0.018);
-      const angle = frac * Math.PI * 2.4;
-      const rad = THREE.MathUtils.lerp(2.3, 1.15, frac);
-      arr[i * 3] = Math.cos(angle) * rad * (1 - frac * 0.15) + Math.sin(i * 3.1) * 0.08;
-      arr[i * 3 + 1] = THREE.MathUtils.lerp(2.4, 0.95, frac) + Math.sin(frac * Math.PI) * 0.4;
-      arr[i * 3 + 2] = Math.sin(angle) * rad * 0.7 + (1 - frac) * 1.4;
+      const frac = Math.max(0, progress - i * 0.015);
+      const spiral = frac * Math.PI * 2.2;
+      const spread = (1 - frac) * 0.45 + 0.06;
+      arr[i * 3] = Math.cos(spiral + i) * spread;
+      arr[i * 3 + 1] = THREE.MathUtils.lerp(2.45, 1.24, frac) + Math.sin(frac * Math.PI) * 0.42;
+      arr[i * 3 + 2] = THREE.MathUtils.lerp(2.95, 0.94, frac) + Math.sin(spiral + i) * spread * 0.4;
     }
     pos.needsUpdate = true;
   });
@@ -74,10 +74,10 @@ function ArrivalSparkleTrail({
     <points ref={pointsRef} geometry={geometry} renderOrder={7}>
       <pointsMaterial
         map={sprite}
-        color="#FFCA74"
-        size={0.14}
+        color="#FFD074"
+        size={0.17}
         transparent
-        opacity={0.92}
+        opacity={0.95}
         blending={THREE.AdditiveBlending}
         depthWrite={false}
       />
@@ -87,7 +87,8 @@ function ArrivalSparkleTrail({
 
 /**
  * Manages the active resident 3D memory token pool (strictly capped at 8 / 12 / 16 textures
- * by visual quality tier), always keeping arriving or selected memories resident.
+ * by visual quality tier), always keeping arriving, recently highlighted, or selected memories
+ * right at index 0 (front-center hero slot).
  */
 export function MemoryOrbit({
   memories,
@@ -102,10 +103,23 @@ export function MemoryOrbit({
   onSelectMemory,
 }: MemoryOrbitProps) {
   const maxResident = theme.tokenStyle.maxResidentTextures[quality];
+  const [recentHeroId, setRecentHeroId] = useState<string | null>(null);
+
+  // Keep newly placed memory softly spotlighted for 7.5 seconds after arrival completes!
+  useEffect(() => {
+    if (!arrivingMemoryId) return;
+    setRecentHeroId(arrivingMemoryId);
+    const timer = window.setTimeout(() => {
+      setRecentHeroId((curr) => (curr === arrivingMemoryId ? null : curr));
+    }, 7500);
+    return () => window.clearTimeout(timer);
+  }, [arrivingMemoryId]);
 
   const residentMemories = useMemo(() => {
     const visible = memories.filter((m) => !m.hidden);
-    if (visible.length <= maxResident) return visible;
+    if (visible.length <= maxResident && !arrivingMemoryId && !recentHeroId) {
+      return visible;
+    }
 
     const prioritized: MemoryRecord[] = [];
     const seen = new Set<string>();
@@ -119,7 +133,9 @@ export function MemoryOrbit({
       }
     };
 
+    // Place arriving / just-added photo strictly at index 0 (front-center hero spot!)
     pushIfFound(arrivingMemoryId);
+    pushIfFound(recentHeroId);
     pushIfFound(selectedMemoryId);
 
     for (const m of visible) {
@@ -131,7 +147,7 @@ export function MemoryOrbit({
     }
 
     return prioritized;
-  }, [memories, maxResident, arrivingMemoryId, selectedMemoryId]);
+  }, [memories, maxResident, arrivingMemoryId, recentHeroId, selectedMemoryId]);
 
   if (!token) return null;
 
@@ -151,6 +167,7 @@ export function MemoryOrbit({
           theme={theme}
           isSelected={selectedMemoryId === memory.id}
           isArriving={arrivingMemoryId === memory.id}
+          isHighlighted={recentHeroId === memory.id}
           isShuffling={isShuffling}
           constellationProgress={constellationProgress}
           reducedMotion={reducedMotion}
