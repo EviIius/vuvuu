@@ -278,7 +278,14 @@ export function CreateEventModal() {
             )}
 
             {runtimeMode === 'shared' && turnstileSiteKey && (
-              <div ref={turnstileRef} className="turnstile-slot" />
+              <div className="turnstile-wrap">
+                <div ref={turnstileRef} className="turnstile-slot" />
+                {!turnstileToken && (
+                  <p className="capability-link-desc">
+                    Complete the quick verification check above to enable creation.
+                  </p>
+                )}
+              </div>
             )}
 
             {error && (
@@ -299,7 +306,13 @@ export function CreateEventModal() {
               <button
                 type="submit"
                 className="primary-btn"
-                disabled={busy || !title.trim()}
+                disabled={
+                  busy ||
+                  !title.trim() ||
+                  (runtimeMode === 'shared' &&
+                    Boolean(turnstileSiteKey) &&
+                    !turnstileToken)
+                }
                 data-testid="submit-create-event"
               >
                 {busy ? (

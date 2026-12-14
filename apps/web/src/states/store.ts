@@ -66,12 +66,14 @@ export interface KeepsakeStoreState {
   selectedMemoryId: string | null;
   arrivingMemoryId: string | null;
   arrivingPreviewUrl: string | null;
+  latestAddedMemoryId: string | null;
   lastShuffledMemoryId: string | null;
 
   shakePulse: number;
   arrivalPulse: number;
   quality: VisualQuality;
   audioEnabled: boolean;
+  currentCarol: string;
   motionStatus: MotionSupportStatus;
 
   hostPanelOpen: boolean;
@@ -80,6 +82,7 @@ export interface KeepsakeStoreState {
 
   errorMessage: string | null;
   toastMessage: string | null;
+  toastActionMemoryId: string | null;
   liveAnnouncement: string;
 
   // Actions
@@ -112,13 +115,14 @@ export interface KeepsakeStoreState {
   deleteCurrentEvent: () => Promise<void>;
 
   toggleAudio: () => void;
+  nextCarol: () => void;
   enablePhysicalShake: () => Promise<boolean>;
   setQuality: (q: VisualQuality) => void;
   degradeQuality: () => void;
   setHostPanelOpen: (open: boolean) => void;
   setCreateModalOpen: (open: boolean) => void;
   setInfoModalOpen: (open: boolean) => void;
-  showToast: (msg: string) => void;
+  showToast: (msg: string, actionMemoryId?: string | null) => void;
   clearToast: () => void;
   handleEscape: (reducedMotion: boolean) => void;
 }
@@ -150,12 +154,14 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
   selectedMemoryId: null,
   arrivingMemoryId: null,
   arrivingPreviewUrl: null,
+  latestAddedMemoryId: null,
   lastShuffledMemoryId: null,
 
   shakePulse: 0,
   arrivalPulse: 0,
   quality: detectInitialQuality(),
   audioEnabled: soundscape.isEnabled(),
+  currentCarol: soundscape.getCurrentSongTitle(),
   motionStatus: detectMotionSupport(),
 
   hostPanelOpen: false,
@@ -164,6 +170,7 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
 
   errorMessage: null,
   toastMessage: null,
+  toastActionMemoryId: null,
   liveAnnouncement: '',
 
   transitionTo(next, force = false) {
@@ -418,8 +425,10 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
         event: freshEvent,
         memories: freshMemories,
         arrivingMemoryId: result.memory.id,
+        latestAddedMemoryId: result.memory.id,
         arrivingPreviewUrl: payload.derivatives.previewObjectUrl,
         arrivalPulse: s.arrivalPulse + 1,
+        shakePulse: reducedMotion ? s.shakePulse : s.shakePulse + 1,
         experienceState: 'memory-arrival',
         liveAnnouncement: 'Memory added to the snow globe.',
       }));
@@ -436,7 +445,7 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
           arrivingPreviewUrl: null,
           experienceState: 'globe-idle',
         });
-        get().showToast('Memory nestled inside the globe');
+        get().showToast('Your memory is glowing inside the globe', result.memory.id);
       }, duration);
     } catch (err) {
       set({ experienceState: 'upload-select' });
@@ -791,7 +800,17 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
   toggleAudio() {
     const next = !get().audioEnabled;
     const actual = soundscape.setEnabled(next);
-    set({ audioEnabled: actual });
+    const title = soundscape.getCurrentSongTitle();
+    set({ audioEnabled: actual, currentCarol: title });
+    if (actual) {
+      get().showToast(`♪ Music box: ${title}`);
+    }
+  },
+
+  nextCarol() {
+    const title = soundscape.nextCarol();
+    set({ currentCarol: title });
+    get().showToast(`♪ Playing: ${title}`);
   },
 
   async enablePhysicalShake() {
@@ -827,15 +846,19 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
     set({ infoModalOpen: open });
   },
 
-  showToast(msg) {
+  showToast(msg, actionMemoryId = null) {
     if (toastTimer !== null) {
       window.clearTimeout(toastTimer);
     }
-    set({ toastMessage: msg, liveAnnouncement: msg });
+    set({
+      toastMessage: msg,
+      toastActionMemoryId: actionMemoryId,
+      liveAnnouncement: msg,
+    });
     toastTimer = window.setTimeout(() => {
-      set({ toastMessage: null });
+      set({ toastMessage: null, toastActionMemoryId: null });
       toastTimer = null;
-    }, 3600);
+    }, actionMemoryId ? 5200 : 3600);
   },
 
   clearToast() {
@@ -843,7 +866,7 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
       window.clearTimeout(toastTimer);
       toastTimer = null;
     }
-    set({ toastMessage: null });
+    set({ toastMessage: null, toastActionMemoryId: null });
   },
 
   handleEscape(reducedMotion) {

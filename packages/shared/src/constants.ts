@@ -3,8 +3,8 @@
  * Note: These are product guardrails, not Cloudflare platform quotas.
  */
 export const KEEPSAKE_LIMITS = {
-  /** Max size of user-selected source photo before client-side resizing/re-encoding. */
-  MAX_SOURCE_FILE_BYTES: 15 * 1024 * 1024, // 15 MB
+  /** Max size of user-selected source photo before client-side resizing/re-encoding (accommodates 48MP phone photos). */
+  MAX_SOURCE_FILE_BYTES: 25 * 1024 * 1024, // 25 MB
   /** Server-enforced ceiling for compressed display derivative (<= 1600px long edge). */
   MAX_DISPLAY_BYTES: 2 * 1024 * 1024, // 2 MB
   /** Server-enforced ceiling for compressed thumbnail derivative (<= 512px long edge). */

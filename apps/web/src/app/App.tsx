@@ -5,6 +5,7 @@ import {
   ImagePlus,
   Info,
   QrCode,
+  SkipForward,
   SlidersHorizontal,
   Smartphone,
   Sparkles,
@@ -49,9 +50,11 @@ export function App() {
   const arrivalPulse = useKeepsakeStore((s) => s.arrivalPulse);
   const quality = useKeepsakeStore((s) => s.quality);
   const audioEnabled = useKeepsakeStore((s) => s.audioEnabled);
+  const currentCarol = useKeepsakeStore((s) => s.currentCarol);
   const motionStatus = useKeepsakeStore((s) => s.motionStatus);
   const errorMessage = useKeepsakeStore((s) => s.errorMessage);
   const toastMessage = useKeepsakeStore((s) => s.toastMessage);
+  const toastActionMemoryId = useKeepsakeStore((s) => s.toastActionMemoryId);
   const liveAnnouncement = useKeepsakeStore((s) => s.liveAnnouncement);
   const runtimeMode = useKeepsakeStore((s) => s.runtimeMode);
 
@@ -64,6 +67,8 @@ export function App() {
   const openShare = useKeepsakeStore((s) => s.openShare);
   const openArchive = useKeepsakeStore((s) => s.openArchive);
   const toggleAudio = useKeepsakeStore((s) => s.toggleAudio);
+  const nextCarol = useKeepsakeStore((s) => s.nextCarol);
+  const clearToast = useKeepsakeStore((s) => s.clearToast);
   const enablePhysicalShake = useKeepsakeStore((s) => s.enablePhysicalShake);
   const degradeQuality = useKeepsakeStore((s) => s.degradeQuality);
   const setHostPanelOpen = useKeepsakeStore((s) => s.setHostPanelOpen);
@@ -197,13 +202,30 @@ export function App() {
             </button>
           )}
 
+          {audioEnabled && (
+            <button
+              type="button"
+              className="corner-icon-btn"
+              onClick={nextCarol}
+              aria-label={`Next Christmas carol (now playing ${currentCarol})`}
+              title={`Now playing: ${currentCarol} · Skip to next carol`}
+              data-testid="next-carol-button"
+            >
+              <SkipForward size={15} />
+            </button>
+          )}
+
           <button
             type="button"
             className="corner-icon-btn"
             onClick={toggleAudio}
-            aria-label={audioEnabled ? 'Mute winter sound' : 'Enable winter sound'}
+            aria-label={audioEnabled ? 'Mute Christmas music box' : 'Play Christmas music box'}
             aria-pressed={audioEnabled}
-            title={audioEnabled ? 'Mute sound' : 'Enable gentle sound'}
+            title={
+              audioEnabled
+                ? `Mute music box (${currentCarol})`
+                : 'Play Christmas music box'
+            }
             data-testid="audio-toggle-button"
           >
             {audioEnabled ? <Volume2 size={17} /> : <VolumeX size={17} />}
@@ -316,6 +338,14 @@ export function App() {
               </button>
             )}
 
+            {visibleMemoryCount === 0 &&
+              permissions.canContribute &&
+              experienceState === 'globe-idle' && (
+                <p className="globe-whisper-hint">
+                  Drag to turn · Tap <strong>Add Memory</strong> to place a photo inside
+                </p>
+              )}
+
             <div
               className="floating-dock"
               role="toolbar"
@@ -411,10 +441,23 @@ export function App() {
       <CreateEventModal />
       <InfoModal reducedMotion={reducedMotion} />
 
-      {/* Quiet floating toast */}
+      {/* Quiet floating toast (with optional direct View action right after adding a photo) */}
       {toastMessage && (
         <div className="toast-pill" role="status" aria-live="polite">
-          {toastMessage}
+          <span>{toastMessage}</span>
+          {toastActionMemoryId && (
+            <button
+              type="button"
+              className="toast-action-btn"
+              onClick={() => {
+                const id = toastActionMemoryId;
+                clearToast();
+                selectMemory(id);
+              }}
+            >
+              View
+            </button>
+          )}
         </div>
       )}
 

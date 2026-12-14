@@ -84,11 +84,18 @@ export function CameraDirector({
 
     controls.target.lerp(desiredTarget, damp);
 
-    // Guide camera position smoothly during major view transformations
+    // Guide camera position smoothly during major view transformations & memory arrival
     if (isGalleryLike) {
       camera.position.lerp(CAM_GALLERY, damp);
     } else if (isShareLike || isArchiveLike) {
       camera.position.lerp(CAM_SHARE, damp);
+    } else if (experienceState === 'memory-arrival') {
+      const arrivalCam = new THREE.Vector3(
+        0,
+        isMobile ? 1.25 : 1.15,
+        isMobile ? 10.2 : 7.35
+      );
+      camera.position.lerp(arrivalCam, damp * 1.15);
     } else if (
       prevStateRef.current !== 'globe-idle' &&
       experienceState === 'globe-idle'
