@@ -1,0 +1,26 @@
+{
+  "name": "keepsake-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Keepsake — Snowglobe Shuffle: an annual shared 3D Christmas keepsake experience.",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev": "npm --workspace @keepsake/web run dev",
+    "dev:web": "npm --workspace @keepsake/web run dev",
+    "dev:api": "npm --workspace @keepsake/api run dev",
+    "build": "npm run build:shared && npm run build:web && npm run build:api",
+    "build:shared": "npm --workspace @keepsake/shared run build",
+    "build:web": "npm --workspace @keepsake/web run build",
+    "build:api": "npm --workspace @keepsake/api run build",
+    "typecheck": "npm --workspace @keepsake/shared run typecheck && npm --workspace @keepsake/api run typecheck && npm --workspace @keepsake/web run typecheck",
+    "test": "npm --workspace @keepsake/shared run test && npm --workspace @keepsake/api run test && npm --workspace @keepsake/web run test",
+    "test:e2e": "npm --workspace @keepsake/web run test:e2e",
+    "clean": "rm -rf packages/shared/dist apps/web/dist apps/api/dist"
+  }
+}

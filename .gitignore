@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+.npm/
+
+# Build outputs
+dist/
+build/
+*.tsbuildinfo
+
+# Local environment secrets
+.env
+.env.local
+.env.*.local
+.dev.vars
+apps/api/.dev.vars
+apps/api/.wrangler/
+
+# Tests & reports
+playwright-report/
+test-results/
+coverage/
+
+# OS & editor
+.DS_Store
+Thumbs.db
+*.log
