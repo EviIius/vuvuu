@@ -3,11 +3,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import type { MemoryRecord } from '@keepsake/shared';
 import { getDataClient } from '../backend/runtime';
+import { isSampleMemory, resolvePublicAssetUrl } from '../demo/sampleMemories';
 import type { ThemeConfig } from '../themes/registry';
 
 interface MemoryTokenProps {
   memory: MemoryRecord;
-  token: string;
+  token: string | null;
   index: number;
   total: number;
   theme: ThemeConfig;
@@ -15,6 +16,10 @@ interface MemoryTokenProps {
   isArriving: boolean;
   isHighlighted: boolean;
   isShuffling: boolean;
+  /** True when this card is the chosen photo rising forward during the 600–1100ms Shake storyboard! */
+  isShakeChosen: boolean;
+  shakeStartTime: number | null;
+  isDraggingRef: React.MutableRefObject<boolean>;
   constellationProgress: React.MutableRefObject<number>;
   reducedMotion: boolean;
   onSelect: (memoryId: string) => void;
@@ -23,24 +28,42 @@ interface MemoryTokenProps {
 const WORLD_POS = new THREE.Vector3();
 
 /**
- * Large, double-sided, gently camera-facing physical 3D Polaroid memory card
- * (with heirloom medallion accent variants) suspended inside the snow globe.
+ * Three carefully balanced floating anchor points inside the upper glass dome
+ * that leave the glowing alpine chalet, front lamp, and engraved 2026 plaque completely clear.
+ */
+const ANCHOR_SLOTS: ReadonlyArray<{
+  pos: [number, number, number];
+  tilt: number;
+  phase: number;
+}> = [
+  // Upper-left quiet floating anchor
+  { pos: [-0.88, 1.32, 0.44], tilt: 0.085, phase: 0.2 },
+  // Upper-right balanced floating anchor
+  { pos: [0.92, 1.24, 0.34], tilt: -0.075, phase: 2.3 },
+  // Upper-rear crown floating anchor (revealed prominently when turning the globe)
+  { pos: [-0.08, 1.54, -0.76], tilt: 0.045, phase: 4.4 },
+];
+
+/**
+ * Tactile warm-ivory Polaroid instant-photo card anchored inside the snow globe.
  *
- * - Uses ONLY 512px thumbnails with strict GPU texture disposal.
- * - Faces gently toward the viewer horizontally so photos never appear as edge-on slivers.
- * - Warm backlit emissive tint + subtle golden highlight halo for newly placed memories.
- * - Generous invisible tap target for effortless mobile touchscreen taps.
+ * - Showcases up to 3 well-anchored cards inside the dome keeping cabin & plaque clear.
+ * - Uses 512px thumbnails only with strict GPU texture disposal.
+ * - Rises smoothly forward and eases its tilt during 600–1100ms of the Shake storyboard.
+ * - Suppresses accidental taps while the visitor is dragging to rotate the globe.
  */
 export function MemoryToken({
   memory,
   token,
   index,
-  total,
   theme,
   isSelected,
   isArriving,
   isHighlighted,
   isShuffling,
+  isShakeChosen,
+  shakeStartTime,
+  isDraggingRef,
   constellationProgress,
   reducedMotion,
   onSelect,
@@ -53,52 +76,37 @@ export function MemoryToken({
   const [hovered, setHovered] = useState(false);
   const arrivalStartRef = useRef<number | null>(null);
 
-  const isOrnamentStyle = index > 0 && index % 4 === 3;
-  const ornamentAccent =
-    theme.tokenStyle.ornamentColors[index % theme.tokenStyle.ornamentColors.length] ??
-    theme.palette.burgundy;
-
-  // Deterministic orbit slot: index 0 (newest memory) sits proudly in the front-center hero arc!
-  const orbitSpec = useMemo(() => {
-    const count = Math.max(1, total);
-    // Start at angle = +PI/2 so sin(angle)=1, cos(angle)=0 -> z=+radius (directly facing front camera!)
-    const baseAngle = Math.PI / 2 + (index / count) * Math.PI * 2;
-    const isHero = index === 0;
-    const tier = index % 2;
-    const radius = isHero ? 0.94 : tier === 0 ? 1.06 : 1.15;
-    const height = isHero ? 1.24 : tier === 0 ? 1.04 : 1.38;
-    const tilt = isHero ? -0.04 : ((index % 5) - 2) * 0.065;
-    const bobPhase = index * 1.41;
-
-    // Radial constellation target outside the globe for GLOBE -> MEMORY ORBIT -> GALLERY
-    const constellationRadius = 2.55 + (index % 3) * 0.45;
-    const constellationY = 0.78 + ((index % 4) - 1.5) * 0.48;
-
+  const anchor = useMemo(() => {
+    const slot = ANCHOR_SLOTS[index % ANCHOR_SLOTS.length]!;
     return {
-      baseAngle,
-      isHero,
-      radius,
-      height,
-      tilt,
-      bobPhase,
-      constellationRadius,
-      constellationY,
+      baseX: slot.pos[0],
+      baseY: slot.pos[1],
+      baseZ: slot.pos[2],
+      tilt: slot.tilt,
+      bobPhase: slot.phase,
+      constellationX: Math.cos((index / 3) * Math.PI * 2 + 0.5) * 2.5,
+      constellationY: 0.9 + (index - 1) * 0.38,
+      constellationZ: Math.sin((index / 3) * Math.PI * 2 + 0.5) * 2.2,
     };
-  }, [index, total]);
+  }, [index]);
 
-  // Load 512px thumbnail via authenticated client (never full 1600px display image in 3D!)
-  // Depend on memory.id + thumbPath (not object reference) so existing Polaroids never flash blank on poll or new uploads.
   const memoryRef = useRef(memory);
   memoryRef.current = memory;
 
+  // Load 512px thumbnail (isolated static public path for demo samples, authenticated client for events)
   useEffect(() => {
     let active = true;
     let loadedTex: THREE.Texture | null = null;
-    const client = getDataClient();
+    const mem = memoryRef.current;
 
-    client
-      .resolveMediaUrl(memoryRef.current, 'thumb', token)
-      .then((objectUrl) => {
+    const loadUrlPromise = isSampleMemory(mem)
+      ? Promise.resolve(resolvePublicAssetUrl(mem.thumbPath))
+      : token
+        ? getDataClient().resolveMediaUrl(mem, 'thumb', token)
+        : Promise.reject(new Error('No token'));
+
+    loadUrlPromise
+      .then((url) => {
         if (!active) return;
         const img = new Image();
         img.crossOrigin = 'anonymous';
@@ -114,10 +122,10 @@ export function MemoryToken({
           loadedTex = tex;
           setTexture(tex);
         };
-        img.src = objectUrl;
+        img.src = url;
       })
       .catch(() => {
-        // Keep graceful cream frame placeholder if fetch transiently fails
+        // Keep warm ivory card placeholder if thumbnail transiently fails
       });
 
     return () => {
@@ -128,16 +136,6 @@ export function MemoryToken({
       setTexture(null);
     };
   }, [memory.id, memory.thumbPath, token, gl]);
-
-  useEffect(() => {
-    if (hovered) {
-      document.body.style.cursor = 'pointer';
-      return () => {
-        document.body.style.cursor = 'auto';
-      };
-    }
-    return undefined;
-  }, [hovered]);
 
   useFrame((state, rawDelta) => {
     if (!groupRef.current) return;
@@ -151,61 +149,76 @@ export function MemoryToken({
       arrivalStartRef.current = null;
     }
 
-    // Gentle drift (slower when highlighted so the newly placed photo stays right in view!)
-    const orbitSpeed = reducedMotion
-      ? 0
-      : isShuffling
-        ? 1.95
-        : isHighlighted
-          ? 0.03
-          : 0.095;
-    const angle = orbitSpec.baseAngle + t * orbitSpeed;
+    const bob = reducedMotion ? 0 : Math.sin(t * 1.05 + anchor.bobPhase) * 0.036;
+    const driftX = reducedMotion ? 0 : Math.cos(t * 0.65 + anchor.bobPhase) * 0.024;
 
-    const r = THREE.MathUtils.lerp(
-      orbitSpec.radius,
-      orbitSpec.constellationRadius,
+    let targetX = THREE.MathUtils.lerp(
+      anchor.baseX + driftX,
+      anchor.constellationX,
       constellation
     );
-    const baseY = THREE.MathUtils.lerp(
-      orbitSpec.height,
-      orbitSpec.constellationY,
+    let targetY = THREE.MathUtils.lerp(
+      anchor.baseY + bob,
+      anchor.constellationY,
       constellation
     );
-    const bob = reducedMotion ? 0 : Math.sin(t * 1.4 + orbitSpec.bobPhase) * 0.048;
+    let targetZ = THREE.MathUtils.lerp(
+      anchor.baseZ,
+      anchor.constellationZ,
+      constellation
+    );
 
-    let targetX = Math.cos(angle) * r;
-    let targetY = baseY + bob;
-    let targetZ = Math.sin(angle) * r;
+    let targetScale = hovered ? 1.12 : isHighlighted ? 1.1 : 1.0;
+    let targetTilt = anchor.tilt * (1 - constellation * 0.7);
 
-    // Emphasize newly placed / hero memory slightly larger so it immediately catches the eye!
-    let targetScale = hovered
-      ? 1.16
-      : isHighlighted
-        ? 1.15
-        : orbitSpec.isHero && total <= 6
-          ? 1.08
-          : 1.0;
+    // 600–1,100 ms Shake Storyboard: chosen Polaroid rises forward inside the dome & eases tilt upright!
+    if (isShuffling && isShakeChosen && shakeStartTime !== null && !reducedMotion) {
+      const elapsedMs = (performance.now() - shakeStartTime);
+      if (elapsedMs >= 520) {
+        const riseProgress = Math.min(1, (elapsedMs - 520) / 540);
+        // Smooth cubic ease-out toward the front interior glass facing the viewer
+        const ease = 1 - (1 - riseProgress) ** 3;
+        // Compute a forward spot along camera viewing vector inside the dome (r ≈ 1.08)
+        const camDirX = state.camera.position.x;
+        const camDirZ = state.camera.position.z;
+        const camLen = Math.max(0.001, Math.hypot(camDirX, camDirZ));
+        const frontX = (camDirX / camLen) * 1.04;
+        const frontZ = (camDirZ / camLen) * 1.04;
+        const frontY = 1.06;
 
-    // Dramatic sweeping arrival arc right into the hero front position inside the globe
+        targetX = THREE.MathUtils.lerp(targetX, frontX, ease);
+        targetY = THREE.MathUtils.lerp(targetY, frontY, ease);
+        targetZ = THREE.MathUtils.lerp(targetZ, frontZ, ease);
+        targetScale = THREE.MathUtils.lerp(1.0, 1.38, ease);
+        targetTilt = THREE.MathUtils.lerp(anchor.tilt, 0, ease);
+      } else {
+        // Gentle buoyant lift during initial swirl (100–520ms)
+        targetY += 0.06;
+        targetTilt += Math.sin(t * 7 + index) * 0.06;
+      }
+    } else if (isShuffling && !reducedMotion) {
+      // Other non-chosen cards flutter subtly away slightly to keep focal clarity
+      targetY += Math.sin(t * 5.2 + index * 2.1) * 0.04;
+      targetTilt += Math.sin(t * 6.5 + index) * 0.07;
+    }
+
+    // Sweeping arrival arc when a visitor uploads a new memory
     if (isArriving && arrivalStartRef.current !== null && !reducedMotion) {
-      const elapsed = Math.min(1, (t - arrivalStartRef.current) / 1.25);
+      const elapsed = Math.min(1, (t - arrivalStartRef.current) / 1.2);
       const ease = 1 - (1 - elapsed) ** 3;
-      const startX = 0;
-      const startY = 2.45;
-      const startZ = 2.95;
-      const arcLift = Math.sin(ease * Math.PI) * 0.45;
-      targetX = THREE.MathUtils.lerp(startX, targetX, ease);
-      targetY = THREE.MathUtils.lerp(startY, targetY, ease) + arcLift;
-      targetZ = THREE.MathUtils.lerp(startZ, targetZ, ease);
-      targetScale = THREE.MathUtils.lerp(1.65, 1.18, ease);
+      const arcLift = Math.sin(ease * Math.PI) * 0.4;
+      targetX = THREE.MathUtils.lerp(0, targetX, ease);
+      targetY = THREE.MathUtils.lerp(2.2, targetY, ease) + arcLift;
+      targetZ = THREE.MathUtils.lerp(2.5, targetZ, ease);
+      targetScale = THREE.MathUtils.lerp(1.5, 1.12, ease);
     }
 
     if (isSelected) {
-      targetScale = 1.24;
-      targetY += 0.12;
+      targetScale = 1.2;
+      targetY += 0.08;
     }
 
-    const lerpRate = 1 - Math.exp(-delta * (isShuffling ? 6.5 : 8));
+    const lerpRate = 1 - Math.exp(-delta * (isShakeChosen && isShuffling ? 10 : 7));
     groupRef.current.position.x = THREE.MathUtils.lerp(
       groupRef.current.position.x,
       targetX,
@@ -229,27 +242,30 @@ export function MemoryToken({
     );
     groupRef.current.scale.setScalar(nextScale);
 
-    // Gently face camera horizontally so EVERY Polaroid is clearly readable (never paper-thin slivers!)
+    // Stay upright enough to read clearly from any angle
     groupRef.current.getWorldPosition(WORLD_POS);
     const camDx = state.camera.position.x - WORLD_POS.x;
     const camDz = state.camera.position.z - WORLD_POS.z;
-    const sway = reducedMotion ? 0 : Math.sin(t * 0.9 + orbitSpec.bobPhase) * 0.14;
+    const sway =
+      reducedMotion || (isShuffling && isShakeChosen)
+        ? 0
+        : Math.sin(t * 0.75 + anchor.bobPhase) * 0.08;
     const targetYaw = Math.atan2(camDx, camDz) + sway;
 
-    // Shortest-angle yaw lerp
     let diff = targetYaw - groupRef.current.rotation.y;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
-    groupRef.current.rotation.y += diff * Math.min(1, delta * 7);
+    groupRef.current.rotation.y += diff * Math.min(1, delta * 8);
 
-    groupRef.current.rotation.z =
-      orbitSpec.tilt * (1 - constellation * 0.7) +
-      (isShuffling && !reducedMotion ? Math.sin(t * 9.5 + index) * 0.18 : 0);
+    groupRef.current.rotation.z = THREE.MathUtils.lerp(
+      groupRef.current.rotation.z,
+      targetTilt,
+      lerpRate
+    );
 
-    // Warm golden halo pulse around newly arrived photo
     if (haloMatRef.current) {
-      const activeGlow = isHighlighted || isArriving || hovered;
-      const pulse = reducedMotion ? 0.45 : 0.35 + Math.sin(t * 3.8) * 0.16;
+      const activeGlow = isHighlighted || isArriving || hovered || (isShuffling && isShakeChosen);
+      const pulse = reducedMotion ? 0.36 : 0.28 + Math.sin(t * 3.2) * 0.12;
       haloMatRef.current.opacity = activeGlow ? pulse : 0;
       haloMatRef.current.visible = activeGlow;
     }
@@ -257,131 +273,39 @@ export function MemoryToken({
 
   const handleClick = (e: { stopPropagation: () => void }) => {
     e.stopPropagation();
+    // Suppress accidental photo taps while turning the globe
+    if (isDraggingRef.current) return;
     onSelect(memory.id);
   };
 
-  const emissiveBoost = isHighlighted || isArriving || hovered ? 0.42 : 0.28;
+  const emissiveBoost =
+    isHighlighted || isArriving || hovered || (isShuffling && isShakeChosen)
+      ? 0.44
+      : 0.3;
 
-  if (isOrnamentStyle) {
-    return (
-      <group
-        ref={groupRef}
-        position={[
-          Math.cos(orbitSpec.baseAngle) * orbitSpec.radius,
-          orbitSpec.height,
-          Math.sin(orbitSpec.baseAngle) * orbitSpec.radius,
-        ]}
-        onClick={handleClick}
-        onPointerOver={(e) => {
-          e.stopPropagation();
-          setHovered(true);
-        }}
-        onPointerOut={() => setHovered(false)}
-      >
-        {/* Invisible generous mobile tap hitbox */}
-        <mesh visible={false}>
-          <boxGeometry args={[0.66, 0.66, 0.18]} />
-          <meshBasicMaterial />
-        </mesh>
-
-        {/* Warm spotlight halo for newly arrived / hovered token */}
-        <mesh position={[0, 0, -0.02]}>
-          <ringGeometry args={[0.25, 0.34, 28]} />
-          <meshBasicMaterial
-            ref={haloMatRef}
-            color="#FFD27D"
-            transparent
-            opacity={0}
-            side={THREE.DoubleSide}
-            depthWrite={false}
-          />
-        </mesh>
-
-        {/* Antique brass hanging ring */}
-        <mesh position={[0, 0.285, 0]}>
-          <torusGeometry args={[0.04, 0.01, 8, 16]} />
-          <meshStandardMaterial
-            color={theme.palette.brass}
-            metalness={0.8}
-            roughness={0.24}
-          />
-        </mesh>
-
-        {/* Heirloom medallion body */}
-        <mesh rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[0.26, 0.26, 0.036, 30]} />
-          <meshStandardMaterial
-            color={ornamentAccent}
-            roughness={0.34}
-            metalness={0.22}
-          />
-        </mesh>
-
-        {/* Brushed brass rim bezel */}
-        <mesh>
-          <torusGeometry args={[0.252, 0.016, 10, 30]} />
-          <meshStandardMaterial
-            color={theme.palette.brass}
-            metalness={0.78}
-            roughness={0.28}
-          />
-        </mesh>
-
-        {/* Double-sided warmly backlit circular photograph */}
-        <mesh position={[0, 0, 0.02]}>
-          <circleGeometry args={[0.215, 28]} />
-          <meshStandardMaterial
-            map={texture ?? undefined}
-            emissiveMap={texture ?? undefined}
-            emissive="#FFFFFF"
-            emissiveIntensity={texture ? emissiveBoost : 0}
-            color={texture ? '#FFFFFF' : '#EFE7DA'}
-            roughness={0.36}
-          />
-        </mesh>
-        <mesh position={[0, 0, -0.02]} rotation={[0, Math.PI, 0]}>
-          <circleGeometry args={[0.215, 28]} />
-          <meshStandardMaterial
-            map={texture ?? undefined}
-            emissiveMap={texture ?? undefined}
-            emissive="#FFFFFF"
-            emissiveIntensity={texture ? emissiveBoost : 0}
-            color={texture ? '#FFFFFF' : '#EFE7DA'}
-            roughness={0.36}
-          />
-        </mesh>
-      </group>
-    );
-  }
-
-  // Primary large, tactile, double-sided Polaroid keepsake frame
   return (
     <group
       ref={groupRef}
-      position={[
-        Math.cos(orbitSpec.baseAngle) * orbitSpec.radius,
-        orbitSpec.height,
-        Math.sin(orbitSpec.baseAngle) * orbitSpec.radius,
-      ]}
+      position={[anchor.baseX, anchor.baseY, anchor.baseZ]}
       onClick={handleClick}
       onPointerOver={(e) => {
         e.stopPropagation();
-        setHovered(true);
+        if (!isDraggingRef.current) setHovered(true);
       }}
       onPointerOut={() => setHovered(false)}
     >
-      {/* Generous invisible tap collider for effortless mobile tapping */}
+      {/* Generous invisible touch/click hitbox */}
       <mesh visible={false}>
-        <boxGeometry args={[0.66, 0.76, 0.2]} />
+        <boxGeometry args={[0.58, 0.68, 0.16]} />
         <meshBasicMaterial />
       </mesh>
 
-      {/* Soft golden aura ring behind newly placed or hovered Polaroid */}
-      <mesh position={[0, 0, -0.022]}>
-        <planeGeometry args={[0.62, 0.72]} />
+      {/* Subtle warm-amber aura behind hovered or rising chosen card */}
+      <mesh position={[0, 0, -0.02]}>
+        <planeGeometry args={[0.52, 0.61]} />
         <meshBasicMaterial
           ref={haloMatRef}
-          color="#FFD074"
+          color="#F2B66A"
           transparent
           opacity={0}
           side={THREE.DoubleSide}
@@ -389,69 +313,54 @@ export function MemoryToken({
         />
       </mesh>
 
-      {/* Brass hanging eyelet & clasp */}
-      <mesh position={[0, 0.31, 0]}>
-        <torusGeometry args={[0.034, 0.008, 8, 16]} />
-        <meshStandardMaterial
-          color={theme.palette.brass}
-          metalness={0.8}
-          roughness={0.24}
+      {/* Fine dark-walnut edge shadow backing for tactile paper separation */}
+      <mesh position={[0.008, -0.01, -0.016]}>
+        <planeGeometry args={[0.425, 0.505]} />
+        <meshBasicMaterial
+          color="#101824"
+          transparent
+          opacity={0.34}
+          depthWrite={false}
         />
       </mesh>
 
-      {/* Crisp warm-ivory cardstock Polaroid frame */}
+      {/* Warm ivory instant-photo paper frame (#F6F0E5) */}
       <mesh>
-        <boxGeometry args={[0.47, 0.56, 0.028]} />
+        <boxGeometry args={[0.42, 0.5, 0.022]} />
         <meshStandardMaterial
-          color="#FCF9F2"
-          emissive="#FFF6E5"
-          emissiveIntensity={isHighlighted ? 0.25 : 0.1}
-          roughness={0.56}
+          color={theme.tokenStyle.frameColor}
+          emissive="#FFF3DE"
+          emissiveIntensity={isShuffling && isShakeChosen ? 0.24 : 0.12}
+          roughness={0.62}
           metalness={0.02}
         />
       </mesh>
 
-      {/* Subtle gold-foil inner border accent */}
-      <mesh position={[0, 0.042, 0.0148]}>
-        <planeGeometry args={[0.422, 0.422]} />
+      {/* Front photograph inside warm ivory Polaroid mat */}
+      <mesh position={[0, 0.036, 0.0125]}>
+        <planeGeometry args={[0.362, 0.362]} />
         <meshStandardMaterial
-          color={theme.palette.brass}
-          metalness={0.6}
-          roughness={0.4}
-        />
-      </mesh>
-
-      {/* Front brightly backlit 512px photograph */}
-      <mesh position={[0, 0.042, 0.016]}>
-        <planeGeometry args={[0.405, 0.405]} />
-        <meshStandardMaterial
+          key={texture ? 'front-loaded' : 'front-placeholder'}
           map={texture ?? undefined}
           emissiveMap={texture ?? undefined}
           emissive="#FFFFFF"
           emissiveIntensity={texture ? emissiveBoost : 0}
-          color={texture ? '#FFFFFF' : '#EDE6D8'}
-          roughness={0.35}
+          color={texture ? '#FFFFFF' : '#E5DCCB'}
+          roughness={0.38}
         />
       </mesh>
 
-      {/* Back gold-foil inner border + brightly backlit 512px photograph (no blank backs!) */}
-      <mesh position={[0, 0.042, -0.0148]} rotation={[0, Math.PI, 0]}>
-        <planeGeometry args={[0.422, 0.422]} />
+      {/* Back photograph so rotating 180° never shows a blank slate */}
+      <mesh position={[0, 0.036, -0.0125]} rotation={[0, Math.PI, 0]}>
+        <planeGeometry args={[0.362, 0.362]} />
         <meshStandardMaterial
-          color={theme.palette.brass}
-          metalness={0.6}
-          roughness={0.4}
-        />
-      </mesh>
-      <mesh position={[0, 0.042, -0.016]} rotation={[0, Math.PI, 0]}>
-        <planeGeometry args={[0.405, 0.405]} />
-        <meshStandardMaterial
+          key={texture ? 'back-loaded' : 'back-placeholder'}
           map={texture ?? undefined}
           emissiveMap={texture ?? undefined}
           emissive="#FFFFFF"
           emissiveIntensity={texture ? emissiveBoost : 0}
-          color={texture ? '#FFFFFF' : '#EDE6D8'}
-          roughness={0.35}
+          color={texture ? '#FFFFFF' : '#E5DCCB'}
+          roughness={0.38}
         />
       </mesh>
     </group>

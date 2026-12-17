@@ -1,12 +1,27 @@
 import type { MemoryRecord } from '@keepsake/shared';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { formatMemoryAltText } from '../accessibility/hooks';
+import {
+  loadTurnstileApi,
+  resetTurnstileLoaderForTests,
+} from '../backend/turnstile';
+import {
+  isSampleMemory,
+  PUBLIC_SAMPLE_MEMORIES,
+  resolvePublicAssetUrl,
+} from '../demo/sampleMemories';
+import {
+  classifyPointerGesture,
+  computeGlobeCameraFit,
+} from '../experience/framing';
 import { ShakeHeuristic } from '../motion/shakeDetector';
 import {
   canTransition,
+  drawFromShuffleBag,
   isTransitionLocked,
   selectRandomMemory,
 } from '../states/machine';
+import { getDprCapForQuality } from '../themes/registry';
 import {
   calculateScaledDimensions,
   ImageProcessingError,
@@ -39,7 +54,6 @@ describe('experience state machine', () => {
     expect(canTransition('globe-idle', 'gallery-transition')).toBe(true);
     expect(canTransition('gallery-transition', 'gallery')).toBe(true);
 
-    // Conflicting transitions blocked
     expect(canTransition('uploading', 'shuffling')).toBe(false);
     expect(canTransition('gallery-transition', 'upload-select')).toBe(false);
     expect(canTransition('memory-arrival', 'share-transition')).toBe(false);
@@ -72,6 +86,136 @@ describe('selectRandomMemory', () => {
   it('returns the sole visible memory if only one exists', () => {
     const list = [makeMemory('m1'), makeMemory('m2', { hidden: true })];
     expect(selectRandomMemory(list, 'm1')?.id).toBe('m1');
+  });
+});
+
+describe('drawFromShuffleBag', () => {
+  it('supports deterministic first pick and exhausts all remaining items without consecutive repeats', () => {
+    const list = [
+      makeMemory('m1'),
+      makeMemory('m2'),
+      makeMemory('m3'),
+      makeMemory('m4'),
+    ];
+
+    let bag: string[] = [];
+    let lastId: string | null = null;
+    const seenFirstRound: string[] = [];
+
+    for (let round = 0; round < 12; round += 1) {
+      const res = drawFromShuffleBag(list, bag, {
+        lastId,
+        deterministicFirstId: round === 0 ? 'm1' : null,
+        rng: () => ((round * 37) % 100) / 100,
+      });
+      expect(res.chosen).not.toBeNull();
+      if (round === 0) {
+        expect(res.chosen!.id).toBe('m1');
+      } else {
+        expect(res.chosen!.id).not.toBe(lastId);
+      }
+      if (round < 4) {
+        seenFirstRound.push(res.chosen!.id);
+      }
+      lastId = res.chosen!.id;
+      bag = res.nextBag;
+    }
+
+    // First 4 draws cover all 4 distinct items exactly once
+    expect(new Set(seenFirstRound).size).toBe(4);
+  });
+
+  it('rebalances cleanly when memories are deleted or hidden and handles 1-photo / 0-photo cases', () => {
+    const remaining = [makeMemory('m3')];
+    const res = drawFromShuffleBag(remaining, ['m1', 'm2'], { lastId: 'm3' });
+    expect(res.chosen?.id).toBe('m3');
+    expect(res.nextBag).toEqual([]);
+
+    const empty = drawFromShuffleBag([makeMemory('m1', { hidden: true })], ['m1']);
+    expect(empty.chosen).toBeNull();
+    expect(empty.nextBag).toEqual([]);
+  });
+});
+
+describe('responsive camera framing & pointer gesture math', () => {
+  it('fits the full snow globe without horizontal or vertical clipping across desktop, phone, and short viewports', () => {
+    const cases: Array<[number, number]> = [
+      [1280, 510], // 1280x720 desktop hero frame
+      [1440, 570], // 1440x900 desktop hero frame
+      [390, 390], // 390x844 phone hero frame
+      [320, 255], // 320x568 small phone hero frame
+      [844, 240], // phone landscape
+    ];
+
+    for (const [w, h] of cases) {
+      const fit = computeGlobeCameraFit(w, h);
+      expect(fit.distance).toBeGreaterThan(4.5);
+      expect(fit.projectedWidthFraction).toBeLessThanOrEqual(0.95);
+      expect(fit.projectedHeightFraction).toBeLessThanOrEqual(0.96);
+    }
+  });
+
+  it('requires 8px travel before dragging and yields vertical touch swipes to page scrolling', () => {
+    expect(classifyPointerGesture(4, 3, 'touch')).toBe('undecided');
+    expect(classifyPointerGesture(5, 2, 'mouse')).toBe('undecided');
+    expect(classifyPointerGesture(24, 6, 'touch')).toBe('rotate');
+    expect(classifyPointerGesture(4, 24, 'touch')).toBe('scroll');
+    expect(classifyPointerGesture(2, 16, 'mouse')).toBe('rotate');
+  });
+});
+
+describe('public demo sample memories & DPR quality budgets', () => {
+  it('bundles isolated multi-aspect winter samples with safe public asset URLs', () => {
+    expect(PUBLIC_SAMPLE_MEMORIES.length).toBeGreaterThanOrEqual(3);
+    expect(PUBLIC_SAMPLE_MEMORIES.length).toBeLessThanOrEqual(5);
+
+    const shapes = new Set(
+      PUBLIC_SAMPLE_MEMORIES.map((m) =>
+        m.width > m.height ? 'landscape' : m.height > m.width ? 'portrait' : 'square'
+      )
+    );
+    expect(shapes.has('landscape')).toBe(true);
+    expect(shapes.has('portrait')).toBe(true);
+    expect(shapes.has('square')).toBe(true);
+
+    for (const sample of PUBLIC_SAMPLE_MEMORIES) {
+      expect(isSampleMemory(sample)).toBe(true);
+      expect(resolvePublicAssetUrl(sample.thumbPath)).toContain('samples/');
+    }
+    expect(isSampleMemory(makeMemory('real_mem'))).toBe(false);
+  });
+
+  it('caps DPR conservatively per quality tier', () => {
+    expect(getDprCapForQuality('high')).toBeLessThanOrEqual(1.75);
+    expect(getDprCapForQuality('medium')).toBeLessThanOrEqual(1.4);
+    expect(getDprCapForQuality('low')).toBeLessThanOrEqual(1.0);
+  });
+});
+
+describe('Turnstile loader resilience', () => {
+  afterEach(() => {
+    resetTurnstileLoaderForTests();
+    delete window.turnstile;
+    document
+      .querySelectorAll('script[data-keepsake-turnstile="true"]')
+      .forEach((n) => n.remove());
+  });
+
+  it('resolves immediately when window.turnstile is already ready', async () => {
+    const fakeRender = vi.fn(() => 'w_1');
+    window.turnstile = {
+      render: fakeRender,
+      ready: (cb) => cb(),
+    };
+
+    const api = await loadTurnstileApi();
+    expect(api.render).toBe(fakeRender);
+  });
+
+  it('rejects cleanly on timeout so the UI shows Retry verification without hanging', async () => {
+    await expect(loadTurnstileApi({ timeoutMs: 40 })).rejects.toThrow(
+      /timed out/i
+    );
   });
 });
 
@@ -111,20 +255,13 @@ describe('ShakeHeuristic', () => {
       cooldownMs: 1500,
     });
 
-    // Resting phone (gravity ~9.81 m/s^2)
     expect(h.sample(0, 0, 9.81, true, 100)).toBe(false);
-    // Gentle walking motion
     expect(h.sample(2, 1, 11.5, true, 200)).toBe(false);
-    // First strong peak (delta ~16 m/s^2)
     expect(h.sample(16, 0, 0, false, 1000)).toBe(false);
-    // Too close to first peak (same oscillation)
     expect(h.sample(17, 0, 0, false, 1050)).toBe(false);
-    // Second distinct peak inside 650ms window -> triggers!
     expect(h.sample(18, 2, 0, false, 1250)).toBe(true);
-    // Inside 1500ms cooldown -> suppressed
     expect(h.sample(20, 0, 0, false, 1600)).toBe(false);
     expect(h.sample(20, 0, 0, false, 1800)).toBe(false);
-    // After cooldown -> can trigger again
     expect(h.sample(18, 0, 0, false, 3000)).toBe(false);
     expect(h.sample(18, 0, 0, false, 3250)).toBe(true);
   });

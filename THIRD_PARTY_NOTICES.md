@@ -2,9 +2,14 @@
 
 ## Visual & Audio Asset Policy
 
-All visual assets, 3D geometries, procedural textures (walnut wood grain, engraved brass plaque, soft snowflake sprites, glass highlight decals), SVG illustrations, and procedural Web Audio chimes in Keepsake are **100% original to this repository**.
+All visual assets, 3D geometries, procedural textures (satin walnut wood grain, micro-brushed engraved brass plaque, painted chalet timber, stucco plaster, river-stone masonry, radial ambient occlusion/light spill discs, snowflake sprites, and window reflection highlights), SVG illustrations, and procedural Web Audio Christmas music-box arrangements in Keepsake are **100% original to this repository**.
 
-No models, textures, logos, QR graphics, audio files, or code were copied or extracted from `tree.icqr.com` or any proprietary source.
+Generated original imagery bundled in `apps/web/public/`:
+- `art/blue-hour-desktop.webp` & `art/blue-hour-mobile.webp`: Original generated Blue Hour interior walnut windowsill art plates.
+- `samples/gift-wrapping-*.webp`, `samples/baking-recipe-*.webp`, `samples/snowy-porch-*.webp`, `samples/tree-ornaments-*.webp`: Four original generated fictional winter photographs for the isolated public demo.
+- `posters/poster-desktop.webp` & `posters/poster-mobile.webp`: Static first-frame stills captured directly from Keepsake's own 3D WebGL snow globe renderer.
+
+No models, textures, logos, QR graphics, photographs, audio files, or code were copied or extracted from `tree.icqr.com` or any proprietary source.
 
 ## Open-Source Dependencies
 

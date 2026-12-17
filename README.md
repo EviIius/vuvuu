@@ -8,10 +8,11 @@ Guests scan a QR code or open a link—with **no accounts required**—add photo
 
 ## Highlights
 
-- **Object-first 3D collectible**: Full-viewport warm parchment studio (`#F5F2EC`), carved walnut pedestal with engraved brass year plaque, glowing alpine winter lodge, evergreens, lamppost, gifts, GPU snowfall, and Fresnel crystal glass dome.
-- **Zero-account capability links**: Cryptographic 192-bit random links (hashed via SHA-256 at rest in D1) kept inside URL hash fragments (`#/...`) for Viewer, Contributor, Host, and multi-year Archive roles.
-- **Privacy-first media pipeline**: Original camera photos never leave the browser. Photos are decoded, orientation-normalized, EXIF-stripped via canvas re-encode, and stored only as compressed `<= 1600px` display images and `<= 512px` 3D thumbnails in private R2 storage.
-- **Signature choreography**: Manual **Shake** button (always works) + optional mobile `DeviceMotionEvent` physical shake, reversible `GLOBE → MEMORY ORBIT → GALLERY` and `GLOBE → SHARE` transitions, and an accessible non-WebGL 2D illustrated snow globe fallback.
+- **Blue Hour 3D collectible**: Full-viewport winter blue-hour windowsill (`#101E2D` / `#31495D`), satin walnut pedestal with micro-brushed engraved `2026` brass plaque, glowing alpine chalet with painted timber/stucco/stone textures and stacked firewood, asymmetric evergreens, depth-banded snowfall, and view-dependent Fresnel crystal glass dome.
+- **Instant public demo**: Visiting the root URL lets anyone immediately drag or turn the globe, shake to reveal bundled winter sample photos, or browse the sample memory tray with zero accounts or external setup.
+- **Zero-account capability links**: Cryptographic 192-bit random links (hashed via SHA-256 at rest in D1) kept inside URL hash fragments (`#/...`) for View-only, Contributor, Host, and multi-year Archive roles, paired with resilient Cloudflare Turnstile verification and inline recovery states.
+- **Privacy-first media pipeline**: Original camera photos never leave the browser. Photos are decoded, orientation-normalized, EXIF-stripped via canvas re-encode, and stored only as compressed `<= 1600px` display images and `<= 512px` 3D thumbnails.
+- **Signature choreography & accessibility**: Tactile pedestal-foot shake reveal storyboard with session shuffle bag, accessible Rotate Left/Right controls, neutral-mat `object-fit: contain` photo viewer with keyboard navigation, persistent in-app ambient motion pause, and matching first-frame static posters + 2D fallback.
 - **Dual runtime modes**: Works immediately out-of-the-box in **Demo / Local Mode** (IndexedDB + portable JSON backup export/import) when `VITE_API_BASE_URL` is unset, and switches seamlessly to **Shared Production Mode** when configured.
 
 ---
