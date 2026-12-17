@@ -11,22 +11,25 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const WEB_ROOT = resolve(__dirname, '..');
 const API_PORT = 4185;
 const WEB_SHARED_PORT = 4186;
+const WEB_TURNSTILE_PORT = 4187;
 const fixtureBuffer = generateFixturePng(320, 240);
 
 let apiServer: Server;
 let viteServer: ViteDevServer;
+let turnstileViteServer: ViteDevServer;
+let apiRequestCount = 0;
 
-test.describe('Keepsake Shared Mode Multi-Context E2E (Host + Contributor)', () => {
+test.describe('Keepsake Shared Mode, Public Sample Demo & Turnstile Recovery E2E', () => {
   test.beforeAll(async () => {
     const { env } = createTestEnv({
-      ALLOWED_ORIGINS: `http://127.0.0.1:${WEB_SHARED_PORT}`,
+      ALLOWED_ORIGINS: `http://127.0.0.1:${WEB_SHARED_PORT},http://127.0.0.1:${WEB_TURNSTILE_PORT}`,
     });
     const worker = createWorkerApp({
       verifyTurnstile: async () => true,
     });
 
-    // Bridge Node HTTP server -> real Cloudflare Worker fetch() handler
     apiServer = createServer(async (req, res) => {
+      apiRequestCount += 1;
       try {
         const chunks: Buffer[] = [];
         for await (const chunk of req) {
@@ -67,7 +70,6 @@ test.describe('Keepsake Shared Mode Multi-Context E2E (Host + Contributor)', () 
       apiServer.listen(API_PORT, '127.0.0.1', () => resolveListen())
     );
 
-    // Launch a dedicated Vite dev server configured for Shared Mode pointing to our local Worker
     viteServer = await createViteServer({
       root: WEB_ROOT,
       configFile: resolve(WEB_ROOT, 'vite.config.ts'),
@@ -80,11 +82,137 @@ test.describe('Keepsake Shared Mode Multi-Context E2E (Host + Contributor)', () 
       },
     });
     await viteServer.listen();
+
+    turnstileViteServer = await createViteServer({
+      root: WEB_ROOT,
+      configFile: resolve(WEB_ROOT, 'vite.config.ts'),
+      server: { host: '127.0.0.1', port: WEB_TURNSTILE_PORT, strictPort: true },
+      define: {
+        'import.meta.env.VITE_API_BASE_URL': JSON.stringify(
+          `http://127.0.0.1:${API_PORT}`
+        ),
+        'import.meta.env.VITE_TURNSTILE_SITE_KEY': JSON.stringify(
+          '0x4AAAAAAGumnkBk40_T4zY4'
+        ),
+      },
+    });
+    await turnstileViteServer.listen();
   });
 
   test.afterAll(async () => {
+    await turnstileViteServer?.close();
     await viteServer?.close();
     await new Promise<void>((resolveClose) => apiServer?.close(() => resolveClose()));
+  });
+
+  test('public arrival demo works with zero API calls: deterministic first shake, prev/next, browse tray, and mobile fit', async ({
+    browser,
+  }) => {
+    const startCount = apiRequestCount;
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+    });
+    const page = await context.newPage();
+
+    try {
+      await page.goto(`http://127.0.0.1:${WEB_SHARED_PORT}/?fallback2d=1`);
+
+      await expect(page.getByTestId('welcome-create-button')).toBeVisible();
+      await expect(page.getByTestId('demo-shake-button')).toBeVisible();
+      await expect(page.getByTestId('browse-memories-button')).toContainText('4');
+
+      // Ensure zero horizontal overflow at 390px phone width
+      const hasOverflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth
+      );
+      expect(hasOverflow).toBe(false);
+
+      // Shake #1 deterministically reveals first winter sample with Sample memory badge
+      await page.getByTestId('demo-shake-button').click();
+      const viewer = page.getByTestId('memory-reveal-modal');
+      await expect(viewer).toBeVisible({ timeout: 6_000 });
+      await expect(page.getByTestId('sample-memory-badge')).toContainText(
+        'Sample memory'
+      );
+      await expect(viewer).toContainText('Wrapping gifts with twine and fresh pine');
+
+      // Keyboard Right arrow advances to next sample cleanly
+      await page.keyboard.press('ArrowRight');
+      await expect(viewer).toContainText('Gingerbread dough');
+      await page.keyboard.press('Escape');
+      await expect(viewer).toBeHidden();
+
+      // Browse sample memories DOM tray lists all 4 bundled examples
+      await page.getByTestId('browse-memories-button').click();
+      const tray = page.getByTestId('memory-gallery');
+      await expect(tray).toBeVisible();
+      await expect(tray.locator('.gallery-item')).toHaveCount(4);
+      await page.getByTestId('back-to-globe-button').click();
+
+      // Demo MUST remain strictly isolated (zero API calls made!)
+      expect(apiRequestCount).toBe(startCount);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('Create dialog shows explicit Turnstile unavailable/retry state while preserving form inputs', async ({
+    browser,
+  }) => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+
+    try {
+      // Simulate blocked/unreachable Cloudflare Turnstile script
+      await page.route('https://challenges.cloudflare.com/**', (route) =>
+        route.abort()
+      );
+      await page.goto(`http://127.0.0.1:${WEB_TURNSTILE_PORT}/?fallback2d=1`);
+
+      await page.getByTestId('welcome-create-button').click();
+      await expect(page.getByTestId('create-event-modal')).toBeVisible();
+
+      // Fill draft details before verification finishes/fails
+      await page.locator('#event-title-input').fill('Solstice Cabin 2026');
+      await page.locator('#family-name-input').fill('The Lin Family');
+
+      // Unavailable status and Retry verification button appear cleanly
+      await expect(page.getByTestId('turnstile-region')).toHaveAttribute(
+        'data-status',
+        'unavailable',
+        { timeout: 10_000 }
+      );
+      await expect(page.getByTestId('retry-verification-button')).toBeVisible();
+      await expect(page.getByTestId('submit-create-event')).toBeDisabled();
+
+      // Inject mock Turnstile runtime and click Retry -> transitions to verified & preserves form fields!
+      await page.evaluate(() => {
+        (window as unknown as { turnstile?: unknown }).turnstile = {
+          ready: (cb: () => void) => cb(),
+          render: (_el: HTMLElement, opts: { callback: (tok: string) => void }) => {
+            window.setTimeout(() => opts.callback('mock_verified_turnstile_token_12345'), 30);
+            return 'widget_mock_1';
+          },
+          remove: () => undefined,
+        };
+      });
+
+      await page.getByTestId('retry-verification-button').click();
+      await expect(page.getByTestId('turnstile-region')).toHaveAttribute(
+        'data-status',
+        'verified',
+        { timeout: 6_000 }
+      );
+      await expect(page.locator('#event-title-input')).toHaveValue(
+        'Solstice Cabin 2026'
+      );
+      await expect(page.locator('#family-name-input')).toHaveValue(
+        'The Lin Family'
+      );
+      await expect(page.getByTestId('submit-create-event')).toBeEnabled();
+    } finally {
+      await context.close();
+    }
   });
 
   test('host creates event -> guest uploads in separate context -> shake/gallery/share -> host deletes -> guest denied', async ({
@@ -117,7 +245,7 @@ test.describe('Keepsake Shared Mode Multi-Context E2E (Host + Contributor)', () 
         'Shared Family Christmas'
       );
 
-      // 2. Guest opens contributor link in second isolated browser context (no account, no host controls!)
+      // 2. Guest opens contributor link in second isolated browser context
       const guestUrlWithFallback = contributorUrl.replace(
         '/#/',
         '/?fallback2d=1#/'

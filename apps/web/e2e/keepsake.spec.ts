@@ -5,7 +5,7 @@ import { generateFixturePng } from './fixturePng';
 const fixtureBuffer = generateFixturePng(360, 280);
 
 test.describe('Keepsake Demo Mode & Core Experience', () => {
-  test('demo mode works end-to-end: upload, shake reveal, gallery, share QR, host delete, reload, archive', async ({
+  test('demo mode works end-to-end: upload, shake reveal, prev/next, gallery, share QR, host delete, reload, archive', async ({
     page,
   }) => {
     await page.goto('/');
@@ -19,6 +19,11 @@ test.describe('Keepsake Demo Mode & Core Experience', () => {
     await expect(page.getByTestId('dock-shake')).toBeVisible();
     await expect(page.getByTestId('dock-gallery')).toBeVisible();
     await expect(page.getByTestId('dock-share')).toBeVisible();
+
+    // Rotate buttons work with mouse and keyboard, hiding the Drag to turn hint
+    await expect(page.getByTestId('drag-hint')).toBeVisible();
+    await page.getByTestId('rotate-right-button').click();
+    await expect(page.getByTestId('drag-hint')).toHaveCount(0);
 
     // Upload a fixture photo
     await page.getByTestId('dock-add-memory').click();
@@ -47,7 +52,7 @@ test.describe('Keepsake Demo Mode & Core Experience', () => {
     await page.keyboard.press('Escape');
     await expect(revealModal).toBeHidden();
 
-    // Gallery opens, renders semantic image + alt text, and returns to globe
+    // Gallery / Browse tray opens, renders semantic image + alt text, and returns to globe
     await page.getByTestId('dock-gallery').click();
     const gallery = page.getByTestId('memory-gallery');
     await expect(gallery).toBeVisible();
@@ -57,7 +62,7 @@ test.describe('Keepsake Demo Mode & Core Experience', () => {
     await page.getByTestId('back-to-globe-button').click();
     await expect(gallery).toBeHidden();
 
-    // Share QR renders SVG
+    // Share QR renders SVG with plain-language permission tabs
     await page.getByTestId('dock-share').click();
     const shareCard = page.getByTestId('share-qr-card');
     await expect(shareCard).toBeVisible();
@@ -68,6 +73,18 @@ test.describe('Keepsake Demo Mode & Core Experience', () => {
     // Reload retains local event and uploaded memory in IndexedDB
     await page.reload();
     await expect(page.getByTestId('dock-gallery')).toContainText('1');
+
+    // About modal exposes persistent Pause ambient motion & quality tiers
+    await page.getByTestId('info-button').click();
+    const infoModal = page.getByTestId('info-modal');
+    await expect(infoModal).toBeVisible();
+    await page.getByTestId('quality-tier-low').click();
+    await page.getByTestId('reduced-motion-toggle').click();
+    await expect(page.getByTestId('reduced-motion-toggle')).toHaveAttribute(
+      'aria-checked',
+      'true'
+    );
+    await page.keyboard.press('Escape');
 
     // Host opens moderation controls and deletes memory
     await page.getByTestId('open-host-panel-button').click();

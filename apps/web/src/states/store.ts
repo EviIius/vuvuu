@@ -27,6 +27,11 @@ import {
   type StoredHostBundle,
 } from '../backend/runtime';
 import {
+  preloadFirstSampleThumbnail,
+  PUBLIC_SAMPLE_MEMORIES,
+  SAMPLE_DEMO_TOKEN,
+} from '../demo/sampleMemories';
+import {
   detectMotionSupport,
   requestMotionPermission,
   triggerSubtleHaptic,
@@ -35,10 +40,21 @@ import {
 import { resolveTheme, type VisualQuality } from '../themes/registry';
 import {
   canTransition,
+  drawFromShuffleBag,
   isTransitionLocked,
-  selectRandomMemory,
   type ExperienceState,
 } from './machine';
+
+const REDUCED_MOTION_PREF_KEY = 'keepsake:reduced-motion';
+
+function readStoredReducedMotion(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(REDUCED_MOTION_PREF_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
 
 function detectInitialQuality(): VisualQuality {
   if (typeof window === 'undefined') return 'medium';
@@ -51,6 +67,8 @@ function detectInitialQuality(): VisualQuality {
 
 export interface KeepsakeStoreState {
   runtimeMode: RuntimeMode;
+  /** True on Shared Mode bare root `/` where bundled winter sample memories power the interactive demo. */
+  isPublicSampleDemo: boolean;
   route: ParsedRoute;
   activeToken: string | null;
   archiveContext: { familyPublicId: string; token: string } | null;
@@ -67,11 +85,19 @@ export interface KeepsakeStoreState {
   arrivingMemoryId: string | null;
   arrivingPreviewUrl: string | null;
   latestAddedMemoryId: string | null;
+  /** Memory currently rising inside the globe during a Shake burst (600-1100ms). */
+  shufflingMemoryId: string | null;
+  shakeStartTime: number | null;
   lastShuffledMemoryId: string | null;
+  shuffleBagIds: string[];
+  demoShakeCount: number;
 
   shakePulse: number;
   arrivalPulse: number;
   quality: VisualQuality;
+  /** In-app persistent ambient motion pause / reduced motion setting (separate from sound). */
+  userReducedMotion: boolean;
+  hasRotatedGlobe: boolean;
   audioEnabled: boolean;
   currentCarol: string;
   motionStatus: MotionSupportStatus;
@@ -94,8 +120,10 @@ export interface KeepsakeStoreState {
   cancelUpload: () => void;
   submitUpload: (payload: UploadMemoryPayload, reducedMotion: boolean) => Promise<void>;
 
-  triggerShake: (reducedMotion: boolean) => void;
+  triggerShake: (reducedMotion: boolean, options?: { directFallback?: boolean }) => void;
+  cancelActiveShake: () => void;
   selectMemory: (memoryId: string) => void;
+  stepSelectedMemory: (delta: -1 | 1) => void;
   closeReveal: () => void;
 
   openGallery: (reducedMotion: boolean) => void;
@@ -116,6 +144,8 @@ export interface KeepsakeStoreState {
 
   toggleAudio: () => void;
   nextCarol: () => void;
+  setUserReducedMotion: (reduced: boolean) => void;
+  markGlobeRotated: () => void;
   enablePhysicalShake: () => Promise<boolean>;
   setQuality: (q: VisualQuality) => void;
   degradeQuality: () => void;
@@ -139,6 +169,7 @@ function clearTransitionTimer() {
 
 export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
   runtimeMode: getRuntimeMode(),
+  isPublicSampleDemo: false,
   route: { kind: 'home' },
   activeToken: null,
   archiveContext: null,
@@ -155,11 +186,17 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
   arrivingMemoryId: null,
   arrivingPreviewUrl: null,
   latestAddedMemoryId: null,
+  shufflingMemoryId: null,
+  shakeStartTime: null,
   lastShuffledMemoryId: null,
+  shuffleBagIds: [],
+  demoShakeCount: 0,
 
   shakePulse: 0,
   arrivalPulse: 0,
   quality: detectInitialQuality(),
+  userReducedMotion: readStoredReducedMotion(),
+  hasRotatedGlobe: false,
   audioEnabled: soundscape.isEnabled(),
   currentCarol: soundscape.getCurrentSongTitle(),
   motionStatus: detectMotionSupport(),
@@ -191,8 +228,13 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
     set({
       route: parsed,
       runtimeMode: mode,
+      isPublicSampleDemo: false,
       errorMessage: null,
       selectedMemoryId: null,
+      shufflingMemoryId: null,
+      shakeStartTime: null,
+      shuffleBagIds: [],
+      lastShuffledMemoryId: null,
       hostPanelOpen: false,
       infoModalOpen: false,
       experienceState: 'boot',
@@ -204,6 +246,7 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
           event: null,
           memories: [],
           activeToken: null,
+          isPublicSampleDemo: false,
           experienceState: 'error',
           errorMessage:
             'This Keepsake link is invalid or incomplete. Please check the QR code or ask your host for a fresh link.',
@@ -223,15 +266,19 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
             event: evt,
             memories: mems,
             activeToken: def.token,
+            isPublicSampleDemo: false,
             hostBundle: getHostBundle(def.eventPublicId),
             createModalOpen: true,
             experienceState: 'globe-idle',
           });
         } else {
+          preloadFirstSampleThumbnail();
           set({
             event: null,
-            memories: [],
-            activeToken: null,
+            memories: [...PUBLIC_SAMPLE_MEMORIES],
+            activeToken: SAMPLE_DEMO_TOKEN,
+            isPublicSampleDemo: true,
+            demoShakeCount: 0,
             createModalOpen: true,
             experienceState: 'globe-idle',
           });
@@ -252,6 +299,7 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
             event: evt,
             memories: mems,
             activeToken: def.token,
+            isPublicSampleDemo: false,
             hostBundle,
             archiveContext: hostBundle?.archiveToken
               ? {
@@ -263,16 +311,19 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
             liveAnnouncement: `${evt.title} snow globe ready.`,
           });
         } else {
-          // Shared production mode without an event link: still show the welcoming centerpiece snow globe
-          // with a quiet Create Keepsake prompt rather than a dashboard.
+          // Shared production mode arrival: interactive public demo powered by isolated bundled winter samples
+          preloadFirstSampleThumbnail();
           set({
             event: null,
-            memories: [],
-            activeToken: null,
+            memories: [...PUBLIC_SAMPLE_MEMORIES],
+            activeToken: SAMPLE_DEMO_TOKEN,
+            isPublicSampleDemo: true,
+            demoShakeCount: 0,
             hostBundle: null,
             archiveContext: null,
             experienceState: 'globe-idle',
-            liveAnnouncement: 'Welcome to Keepsake.',
+            liveAnnouncement:
+              'Keepsake 2026 snow globe demo ready. Shake the demo or create your own.',
           });
         }
         return;
@@ -287,6 +338,7 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
             token: parsed.token,
           },
           activeToken: parsed.token,
+          isPublicSampleDemo: false,
           event: null,
           memories: [],
           hostBundle: null,
@@ -311,6 +363,7 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
           event: evt,
           memories: mems,
           activeToken: parsed.token,
+          isPublicSampleDemo: false,
           hostBundle: null,
           experienceState: 'globe-idle',
           liveAnnouncement: `Viewing ${evt.title} (${evt.year}) from the archive.`,
@@ -324,7 +377,6 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
         client.listMemories(parsed.publicId, parsed.token),
       ]);
 
-      // Only expose stored host bundle if the active link actually has admin role!
       const storedHost =
         evt.role === 'admin' ? getHostBundle(evt.publicId) : null;
 
@@ -332,6 +384,7 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
         event: evt,
         memories: mems,
         activeToken: parsed.token,
+        isPublicSampleDemo: false,
         hostBundle: storedHost,
         archiveContext:
           storedHost?.archiveToken && evt.familyPublicId
@@ -352,6 +405,7 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
       set({
         event: null,
         memories: [],
+        isPublicSampleDemo: false,
         experienceState: 'error',
         errorMessage: msg,
       });
@@ -359,8 +413,8 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
   },
 
   async refreshMemories() {
-    const { event, activeToken } = get();
-    if (!event || !activeToken) return;
+    const { event, activeToken, isPublicSampleDemo } = get();
+    if (isPublicSampleDemo || !event || !activeToken) return;
     try {
       const client = getDataClient();
       const [freshEvent, freshMemories] = await Promise.all([
@@ -375,7 +429,7 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
 
   openUpload() {
     const state = get();
-    if (!state.event) {
+    if (state.isPublicSampleDemo || !state.event) {
       set({ createModalOpen: true });
       return;
     }
@@ -386,7 +440,7 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
     ) {
       state.showToast(
         state.event.uploadsOpen
-          ? 'This is a view-only link. Ask your host for the contributor QR to add photos.'
+          ? 'This is a view-only link. Ask your host for the contributor link to add photos.'
           : 'Uploads are currently closed for this Keepsake.'
       );
       return;
@@ -402,8 +456,8 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
   },
 
   async submitUpload(payload, reducedMotion) {
-    const { event, activeToken } = get();
-    if (!event || !activeToken) return;
+    const { event, activeToken, isPublicSampleDemo } = get();
+    if (isPublicSampleDemo || !event || !activeToken) return;
 
     set({ experienceState: 'uploading' });
     const client = getDataClient();
@@ -434,7 +488,7 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
       }));
 
       clearTransitionTimer();
-      const duration = reducedMotion ? 360 : theme.transitions.arrivalMs;
+      const duration = reducedMotion ? 320 : theme.transitions.arrivalMs;
       transitionTimer = window.setTimeout(() => {
         const previewUrl = get().arrivingPreviewUrl;
         if (previewUrl) {
@@ -445,7 +499,7 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
           arrivingPreviewUrl: null,
           experienceState: 'globe-idle',
         });
-        get().showToast('Your memory is glowing inside the globe', result.memory.id);
+        get().showToast('Your memory is inside the snow globe', result.memory.id);
       }, duration);
     } catch (err) {
       set({ experienceState: 'upload-select' });
@@ -453,52 +507,139 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
     }
   },
 
-  triggerShake(reducedMotion) {
+  cancelActiveShake() {
     const state = get();
+    if (state.experienceState !== 'shuffling') return;
+    clearTransitionTimer();
+    set({
+      experienceState: 'globe-idle',
+      shufflingMemoryId: null,
+      shakeStartTime: null,
+      liveAnnouncement: 'Shake canceled.',
+    });
+  },
+
+  triggerShake(reducedMotion, options) {
+    const state = get();
+    // Deduplicate fast repeated presses while an active shake or transition is running
     if (isTransitionLocked(state.experienceState)) return;
     if (
       state.experienceState === 'gallery' ||
       state.experienceState === 'share' ||
       state.experienceState === 'archive' ||
-      state.experienceState === 'upload-select'
+      state.experienceState === 'upload-select' ||
+      state.createModalOpen ||
+      state.infoModalOpen ||
+      state.hostPanelOpen
     ) {
       return;
     }
+
+    const effectiveReduced = reducedMotion || state.userReducedMotion;
+    const directReveal = effectiveReduced || Boolean(options?.directFallback);
 
     soundscape.unlockIfPreferred();
     soundscape.playShakeSwirl();
     triggerSubtleHaptic();
 
-    const chosen = selectRandomMemory(state.memories, state.lastShuffledMemoryId);
+    // Deterministic first pick on public demo shake #1, then session shuffle bag
+    const deterministicFirstId =
+      state.isPublicSampleDemo && state.demoShakeCount === 0
+        ? PUBLIC_SAMPLE_MEMORIES[0]?.id ?? null
+        : null;
+
+    const { chosen, nextBag } = drawFromShuffleBag(state.memories, state.shuffleBagIds, {
+      lastId: state.lastShuffledMemoryId,
+      deterministicFirstId,
+    });
+
     const theme = resolveTheme(state.event?.themeId);
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+
+    if (!chosen) {
+      set((s) => ({
+        shakePulse: s.shakePulse + 1,
+        selectedMemoryId: null,
+        shufflingMemoryId: null,
+        shakeStartTime: now,
+        experienceState: 'shuffling',
+        liveAnnouncement: 'Shaking the snow globe.',
+      }));
+      clearTransitionTimer();
+      transitionTimer = window.setTimeout(() => {
+        set({
+          experienceState: 'globe-idle',
+          shufflingMemoryId: null,
+          shakeStartTime: null,
+        });
+        get().showToast(
+          state.event?.role === 'view'
+            ? 'No memories have been added to this globe yet.'
+            : 'Add a photo to reveal memories when you shake'
+        );
+      }, directReveal ? 220 : 880);
+      return;
+    }
 
     set((s) => ({
       shakePulse: s.shakePulse + 1,
       selectedMemoryId: null,
+      shufflingMemoryId: chosen.id,
+      shakeStartTime: now,
+      shuffleBagIds: nextBag,
+      demoShakeCount: s.isPublicSampleDemo ? s.demoShakeCount + 1 : s.demoShakeCount,
       experienceState: 'shuffling',
-      liveAnnouncement: chosen
-        ? 'Shaking the snow globe to reveal a memory.'
-        : 'Shaking the snow globe.',
+      liveAnnouncement: s.isPublicSampleDemo
+        ? 'Shaking the demo snow globe to reveal a sample memory.'
+        : 'Shaking the snow globe to reveal a memory.',
     }));
 
     clearTransitionTimer();
-    const waitMs = reducedMotion ? 260 : chosen ? theme.transitions.shuffleMs : 1100;
+    // Signature Shake storyboard: 1,100–1,200ms in full motion; immediate/short fade in reduced motion or static fallback
+    const waitMs = directReveal ? 120 : theme.transitions.shuffleMs;
 
     transitionTimer = window.setTimeout(() => {
-      if (chosen) {
+      const latest = get();
+      if (latest.experienceState !== 'shuffling') return;
+
+      // Guard against the chosen photo having been deleted or hidden mid-shake
+      const stillEligible = latest.memories.find(
+        (m) => m.id === chosen.id && !m.hidden
+      );
+      let finalChoice = stillEligible ?? null;
+      let updatedBag = latest.shuffleBagIds;
+
+      if (!finalChoice) {
+        const replacement = drawFromShuffleBag(latest.memories, latest.shuffleBagIds, {
+          lastId: latest.lastShuffledMemoryId,
+        });
+        finalChoice = replacement.chosen;
+        updatedBag = replacement.nextBag;
+      }
+
+      if (finalChoice) {
         soundscape.playReveal();
+        const visibleList = latest.memories.filter((m) => !m.hidden);
+        const pos = Math.max(1, visibleList.findIndex((m) => m.id === finalChoice!.id) + 1);
         set({
-          selectedMemoryId: chosen.id,
-          lastShuffledMemoryId: chosen.id,
+          selectedMemoryId: finalChoice.id,
+          lastShuffledMemoryId: finalChoice.id,
+          shufflingMemoryId: null,
+          shakeStartTime: null,
+          shuffleBagIds: updatedBag,
           returnStateAfterReveal: 'globe-idle',
           experienceState: 'memory-reveal',
-          liveAnnouncement: chosen.caption
-            ? `Revealed memory: ${chosen.caption}`
-            : 'Revealed a random memory from the snow globe.',
+          liveAnnouncement: finalChoice.caption
+            ? `Revealed ${latest.isPublicSampleDemo ? 'sample memory' : 'memory'}: ${finalChoice.caption}`
+            : `Revealed Memory ${pos} of ${visibleList.length}.`,
         });
       } else {
-        set({ experienceState: 'globe-idle' });
-        get().showToast('Add a photo to reveal memories when you shake');
+        set({
+          experienceState: 'globe-idle',
+          shufflingMemoryId: null,
+          shakeStartTime: null,
+          shuffleBagIds: [],
+        });
       }
     }, waitMs);
   },
@@ -506,17 +647,45 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
   selectMemory(memoryId) {
     const state = get();
     if (isTransitionLocked(state.experienceState)) return;
-    const exists = state.memories.some((m) => m.id === memoryId);
-    if (!exists) return;
+    const mem = state.memories.find((m) => m.id === memoryId);
+    if (!mem) return;
 
     soundscape.unlockIfPreferred();
     soundscape.playReveal();
 
     set({
       selectedMemoryId: memoryId,
+      lastShuffledMemoryId: memoryId,
       returnStateAfterReveal:
         state.experienceState === 'gallery' ? 'gallery' : 'globe-idle',
       experienceState: 'memory-reveal',
+      liveAnnouncement: mem.caption
+        ? `Opened memory: ${mem.caption}`
+        : 'Opened memory.',
+    });
+  },
+
+  stepSelectedMemory(delta) {
+    const state = get();
+    if (state.experienceState !== 'memory-reveal' || !state.selectedMemoryId) return;
+    const isHost = state.event?.role === 'admin';
+    const navigable = isHost
+      ? state.memories
+      : state.memories.filter((m) => !m.hidden);
+    if (navigable.length <= 1) return;
+
+    const currentIdx = navigable.findIndex((m) => m.id === state.selectedMemoryId);
+    const nextIdx =
+      currentIdx < 0
+        ? 0
+        : (currentIdx + delta + navigable.length) % navigable.length;
+    const nextMem = navigable[nextIdx]!;
+    set({
+      selectedMemoryId: nextMem.id,
+      lastShuffledMemoryId: nextMem.id,
+      liveAnnouncement: nextMem.caption
+        ? `${nextMem.caption} (${nextIdx + 1} of ${navigable.length})`
+        : `Memory ${nextIdx + 1} of ${navigable.length}`,
     });
   },
 
@@ -534,17 +703,18 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
     if (isTransitionLocked(state.experienceState)) return;
     if (state.experienceState === 'gallery') return;
 
+    const effectiveReduced = reducedMotion || state.userReducedMotion;
     soundscape.unlockIfPreferred();
     soundscape.playTransition(true);
 
     const theme = resolveTheme(state.event?.themeId);
     set({
       selectedMemoryId: null,
-      experienceState: reducedMotion ? 'gallery' : 'gallery-transition',
-      liveAnnouncement: 'Opening memory gallery.',
+      experienceState: effectiveReduced ? 'gallery' : 'gallery-transition',
+      liveAnnouncement: 'Opened memory tray.',
     });
 
-    if (!reducedMotion) {
+    if (!effectiveReduced) {
       clearTransitionTimer();
       transitionTimer = window.setTimeout(() => {
         set({ experienceState: 'gallery' });
@@ -556,40 +726,42 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
     const state = get();
     if (state.experienceState !== 'gallery') return;
 
+    const effectiveReduced = reducedMotion || state.userReducedMotion;
     soundscape.playTransition(false);
     const theme = resolveTheme(state.event?.themeId);
     set({
-      experienceState: reducedMotion ? 'globe-idle' : 'gallery-transition',
-      liveAnnouncement: 'Returning to snow globe.',
+      experienceState: effectiveReduced ? 'globe-idle' : 'gallery-transition',
+      liveAnnouncement: 'Returned to snow globe.',
     });
 
-    if (!reducedMotion) {
+    if (!effectiveReduced) {
       clearTransitionTimer();
       transitionTimer = window.setTimeout(() => {
         set({ experienceState: 'globe-idle' });
-      }, Math.round(theme.transitions.galleryMs * 0.85));
+      }, Math.round(theme.transitions.galleryMs * 0.8));
     }
   },
 
   openShare(reducedMotion) {
     const state = get();
     if (isTransitionLocked(state.experienceState)) return;
-    if (!state.event) {
+    if (state.isPublicSampleDemo || !state.event) {
       set({ createModalOpen: true });
       return;
     }
 
+    const effectiveReduced = reducedMotion || state.userReducedMotion;
     soundscape.unlockIfPreferred();
     soundscape.playTransition(true);
     const theme = resolveTheme(state.event.themeId);
 
     set({
       selectedMemoryId: null,
-      experienceState: reducedMotion ? 'share' : 'share-transition',
+      experienceState: effectiveReduced ? 'share' : 'share-transition',
       liveAnnouncement: 'Opening Keepsake share QR card.',
     });
 
-    if (!reducedMotion) {
+    if (!effectiveReduced) {
       clearTransitionTimer();
       transitionTimer = window.setTimeout(() => {
         set({ experienceState: 'share' });
@@ -601,14 +773,15 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
     const state = get();
     if (state.experienceState !== 'share') return;
 
+    const effectiveReduced = reducedMotion || state.userReducedMotion;
     soundscape.playTransition(false);
     const theme = resolveTheme(state.event?.themeId);
     set({
-      experienceState: reducedMotion ? 'globe-idle' : 'share-transition',
+      experienceState: effectiveReduced ? 'globe-idle' : 'share-transition',
       liveAnnouncement: 'Returning to snow globe.',
     });
 
-    if (!reducedMotion) {
+    if (!effectiveReduced) {
       clearTransitionTimer();
       transitionTimer = window.setTimeout(() => {
         set({ experienceState: 'globe-idle' });
@@ -625,6 +798,7 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
       return;
     }
 
+    const effectiveReduced = reducedMotion || state.userReducedMotion;
     try {
       const client = getDataClient();
       const archive = await client.getArchive(ctx.familyPublicId, ctx.token);
@@ -633,11 +807,11 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
       set({
         archive,
         selectedMemoryId: null,
-        experienceState: reducedMotion ? 'archive' : 'archive-transition',
+        experienceState: effectiveReduced ? 'archive' : 'archive-transition',
         liveAnnouncement: `Opened ${archive.displayName ?? 'Keepsake'} archive.`,
       });
 
-      if (!reducedMotion) {
+      if (!effectiveReduced) {
         clearTransitionTimer();
         transitionTimer = window.setTimeout(() => {
           set({ experienceState: 'archive' });
@@ -655,12 +829,13 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
     if (state.experienceState !== 'archive') return;
     if (!state.event) return;
 
+    const effectiveReduced = reducedMotion || state.userReducedMotion;
     soundscape.playTransition(false);
     const theme = resolveTheme(state.event.themeId);
     set({
-      experienceState: reducedMotion ? 'globe-idle' : 'archive-transition',
+      experienceState: effectiveReduced ? 'globe-idle' : 'archive-transition',
     });
-    if (!reducedMotion) {
+    if (!effectiveReduced) {
       clearTransitionTimer();
       transitionTimer = window.setTimeout(() => {
         set({ experienceState: 'globe-idle' });
@@ -671,7 +846,6 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
   openArchiveYear(eventPublicId) {
     const { archiveContext } = get();
     if (!archiveContext) return;
-    // Check if host owns this year locally so host controls remain accessible if in own browser
     const owned = getHostBundle(eventPublicId);
     if (owned && get().hostBundle) {
       window.location.hash = buildManageHash(owned.eventPublicId, owned.adminToken);
@@ -694,6 +868,9 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
       event: created.event,
       memories: [],
       activeToken: created.tokens.adminToken,
+      isPublicSampleDemo: false,
+      shuffleBagIds: [],
+      lastShuffledMemoryId: null,
       hostBundle: stored,
       archiveContext: stored?.archiveToken
         ? {
@@ -714,8 +891,8 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
   },
 
   async updateEventSettings(patch) {
-    const { event, activeToken } = get();
-    if (!event || !activeToken || event.role !== 'admin') return;
+    const { event, activeToken, isPublicSampleDemo } = get();
+    if (isPublicSampleDemo || !event || !activeToken || event.role !== 'admin') return;
     const client = getDataClient();
     const updated = await client.patchEvent(event.publicId, activeToken, patch);
     set({ event: updated });
@@ -723,8 +900,8 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
   },
 
   async toggleMemoryHidden(memoryId, hidden) {
-    const { event, activeToken } = get();
-    if (!event || !activeToken || event.role !== 'admin') return;
+    const { event, activeToken, isPublicSampleDemo } = get();
+    if (isPublicSampleDemo || !event || !activeToken || event.role !== 'admin') return;
     const client = getDataClient();
     const updated = await client.patchMemory(
       event.publicId,
@@ -739,8 +916,8 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
   },
 
   async deleteMemoryById(memoryId) {
-    const { event, activeToken } = get();
-    if (!event) return;
+    const { event, activeToken, isPublicSampleDemo } = get();
+    if (isPublicSampleDemo || !event) return;
     const client = getDataClient();
     const perMemoryToken = getMemoryDeleteToken(memoryId);
 
@@ -758,6 +935,7 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
 
     set((s) => ({
       memories: s.memories.filter((m) => m.id !== memoryId),
+      shuffleBagIds: s.shuffleBagIds.filter((id) => id !== memoryId),
       selectedMemoryId: s.selectedMemoryId === memoryId ? null : s.selectedMemoryId,
       experienceState:
         s.selectedMemoryId === memoryId && s.experienceState === 'memory-reveal'
@@ -772,8 +950,8 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
   },
 
   async deleteCurrentEvent() {
-    const { event, activeToken, archiveContext } = get();
-    if (!event || !activeToken || event.role !== 'admin') return;
+    const { event, activeToken, archiveContext, isPublicSampleDemo } = get();
+    if (isPublicSampleDemo || !event || !activeToken || event.role !== 'admin') return;
     const client = getDataClient();
     await client.deleteEvent(event.publicId, activeToken);
     removeHostBundle(event.publicId);
@@ -811,6 +989,29 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
     const title = soundscape.nextCarol();
     set({ currentCarol: title });
     get().showToast(`♪ Playing: ${title}`);
+  },
+
+  setUserReducedMotion(reduced) {
+    try {
+      window.localStorage.setItem(
+        REDUCED_MOTION_PREF_KEY,
+        reduced ? 'true' : 'false'
+      );
+    } catch {
+      // ignore storage errors
+    }
+    set({
+      userReducedMotion: reduced,
+      liveAnnouncement: reduced
+        ? 'Ambient motion paused.'
+        : 'Ambient motion resumed.',
+    });
+  },
+
+  markGlobeRotated() {
+    if (!get().hasRotatedGlobe) {
+      set({ hasRotatedGlobe: true });
+    }
   },
 
   async enablePhysicalShake() {
@@ -881,6 +1082,10 @@ export const useKeepsakeStore = create<KeepsakeStoreState>((set, get) => ({
     }
     if (s.hostPanelOpen) {
       set({ hostPanelOpen: false });
+      return;
+    }
+    if (s.experienceState === 'shuffling') {
+      s.cancelActiveShake();
       return;
     }
     if (s.experienceState === 'memory-reveal') {

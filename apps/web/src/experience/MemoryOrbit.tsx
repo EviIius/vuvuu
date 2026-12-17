@@ -1,4 +1,4 @@
-import { useFrame } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import type { MemoryRecord } from '@keepsake/shared';
@@ -13,14 +13,17 @@ interface MemoryOrbitProps {
   quality: VisualQuality;
   selectedMemoryId: string | null;
   arrivingMemoryId: string | null;
+  shufflingMemoryId: string | null;
+  shakeStartTime: number | null;
   isShuffling: boolean;
+  isDraggingRef: React.MutableRefObject<boolean>;
   constellationProgress: React.MutableRefObject<number>;
   reducedMotion: boolean;
   onSelectMemory: (memoryId: string) => void;
 }
 
 /**
- * Warm golden sparkle trail that guides a newly uploaded photo right into the front hero slot.
+ * Warm golden sparkle trail guiding a newly uploaded photo into the snow globe.
  */
 function ArrivalSparkleTrail({
   active,
@@ -29,7 +32,7 @@ function ArrivalSparkleTrail({
   active: boolean;
   reducedMotion: boolean;
 }) {
-  const count = 48;
+  const count = 36;
   const pointsRef = useRef<THREE.Points>(null);
   const startRef = useRef<number | null>(null);
   const sprite = useMemo(() => createSnowflakeSpriteTexture(), []);
@@ -53,17 +56,19 @@ function ArrivalSparkleTrail({
     }
     const t = state.clock.elapsedTime;
     if (startRef.current === null) startRef.current = t;
-    const progress = Math.min(1, (t - startRef.current) / 1.25);
+    const progress = Math.min(1, (t - startRef.current) / 1.2);
     const pos = geometry.attributes.position as THREE.BufferAttribute;
     const arr = pos.array as Float32Array;
 
     for (let i = 0; i < count; i += 1) {
-      const frac = Math.max(0, progress - i * 0.015);
-      const spiral = frac * Math.PI * 2.2;
-      const spread = (1 - frac) * 0.45 + 0.06;
+      const frac = Math.max(0, progress - i * 0.018);
+      const spiral = frac * Math.PI * 2.1;
+      const spread = (1 - frac) * 0.4 + 0.05;
       arr[i * 3] = Math.cos(spiral + i) * spread;
-      arr[i * 3 + 1] = THREE.MathUtils.lerp(2.45, 1.24, frac) + Math.sin(frac * Math.PI) * 0.42;
-      arr[i * 3 + 2] = THREE.MathUtils.lerp(2.95, 0.94, frac) + Math.sin(spiral + i) * spread * 0.4;
+      arr[i * 3 + 1] =
+        THREE.MathUtils.lerp(2.3, 1.32, frac) + Math.sin(frac * Math.PI) * 0.35;
+      arr[i * 3 + 2] =
+        THREE.MathUtils.lerp(2.5, 0.44, frac) + Math.sin(spiral + i) * spread * 0.35;
     }
     pos.needsUpdate = true;
   });
@@ -74,10 +79,10 @@ function ArrivalSparkleTrail({
     <points ref={pointsRef} geometry={geometry} renderOrder={7}>
       <pointsMaterial
         map={sprite}
-        color="#FFD074"
-        size={0.17}
+        color="#F2B66A"
+        size={0.14}
         transparent
-        opacity={0.95}
+        opacity={0.9}
         blending={THREE.AdditiveBlending}
         depthWrite={false}
       />
@@ -86,9 +91,10 @@ function ArrivalSparkleTrail({
 }
 
 /**
- * Manages the active resident 3D memory token pool (strictly capped at 8 / 12 / 16 textures
- * by visual quality tier), always keeping arriving, recently highlighted, or selected memories
- * right at index 0 (front-center hero slot).
+ * Showcases up to 3 curated floating instant-photo cards inside the globe,
+ * leaving the glowing cabin, streetlamp, and engraved 2026 plaque cleanly readable.
+ * Always prioritizes arriving, shuffling-chosen, or selected photos; hides gracefully
+ * on very short screens while the DOM Browse memories tray keeps every photo reachable.
  */
 export function MemoryOrbit({
   memories,
@@ -97,29 +103,30 @@ export function MemoryOrbit({
   quality,
   selectedMemoryId,
   arrivingMemoryId,
+  shufflingMemoryId,
+  shakeStartTime,
   isShuffling,
+  isDraggingRef,
   constellationProgress,
   reducedMotion,
   onSelectMemory,
 }: MemoryOrbitProps) {
+  const { size } = useThree();
   const maxResident = theme.tokenStyle.maxResidentTextures[quality];
   const [recentHeroId, setRecentHeroId] = useState<string | null>(null);
 
-  // Keep newly placed memory softly spotlighted for 7.5 seconds after arrival completes!
   useEffect(() => {
     if (!arrivingMemoryId) return;
     setRecentHeroId(arrivingMemoryId);
     const timer = window.setTimeout(() => {
       setRecentHeroId((curr) => (curr === arrivingMemoryId ? null : curr));
-    }, 7500);
+    }, 6500);
     return () => window.clearTimeout(timer);
   }, [arrivingMemoryId]);
 
   const residentMemories = useMemo(() => {
     const visible = memories.filter((m) => !m.hidden);
-    if (visible.length <= maxResident && !arrivingMemoryId && !recentHeroId) {
-      return visible;
-    }
+    if (visible.length === 0) return [];
 
     const prioritized: MemoryRecord[] = [];
     const seen = new Set<string>();
@@ -133,7 +140,7 @@ export function MemoryOrbit({
       }
     };
 
-    // Place arriving / just-added photo strictly at index 0 (front-center hero spot!)
+    pushIfFound(shufflingMemoryId);
     pushIfFound(arrivingMemoryId);
     pushIfFound(recentHeroId);
     pushIfFound(selectedMemoryId);
@@ -147,9 +154,18 @@ export function MemoryOrbit({
     }
 
     return prioritized;
-  }, [memories, maxResident, arrivingMemoryId, recentHeroId, selectedMemoryId]);
+  }, [
+    memories,
+    maxResident,
+    shufflingMemoryId,
+    arrivingMemoryId,
+    recentHeroId,
+    selectedMemoryId,
+  ]);
 
-  if (!token) return null;
+  // Relax scene cards on very short landscape viewports (Browse tray remains reachable!)
+  const hideForTinyViewport = size.height < 235 && !isShuffling && !arrivingMemoryId;
+  if (hideForTinyViewport || residentMemories.length === 0) return null;
 
   return (
     <group>
@@ -169,6 +185,9 @@ export function MemoryOrbit({
           isArriving={arrivingMemoryId === memory.id}
           isHighlighted={recentHeroId === memory.id}
           isShuffling={isShuffling}
+          isShakeChosen={shufflingMemoryId === memory.id}
+          shakeStartTime={shakeStartTime}
+          isDraggingRef={isDraggingRef}
           constellationProgress={constellationProgress}
           reducedMotion={reducedMotion}
           onSelect={onSelectMemory}

@@ -408,8 +408,14 @@ class ChristmasMusicBox {
     const ctx = this.ensureAudioGraph();
     if (!ctx || this.playing) return;
     if (this.masterGain) {
-      this.masterGain.gain.cancelScheduledValues(ctx.currentTime);
-      this.masterGain.gain.setTargetAtTime(0.72, ctx.currentTime, 0.08);
+      const now = ctx.currentTime;
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setValueAtTime(
+        Math.max(0.0001, this.masterGain.gain.value),
+        now
+      );
+      // Smooth 400ms fade-in when switching music box on
+      this.masterGain.gain.linearRampToValueAtTime(0.72, now + 0.4);
     }
     this.playing = true;
     this.scheduleNextStep();
@@ -422,8 +428,14 @@ class ChristmasMusicBox {
       this.timerId = null;
     }
     if (this.ctx && this.masterGain) {
-      this.masterGain.gain.cancelScheduledValues(this.ctx.currentTime);
-      this.masterGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.08);
+      const now = this.ctx.currentTime;
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setValueAtTime(
+        Math.max(0.0001, this.masterGain.gain.value),
+        now
+      );
+      // Smooth 380ms fade-out when switching music box off
+      this.masterGain.gain.linearRampToValueAtTime(0.0001, now + 0.38);
     }
   }
 

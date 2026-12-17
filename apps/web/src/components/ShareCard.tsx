@@ -17,7 +17,7 @@ type ShareMode = 'contribute' | 'view' | 'archive';
 
 /**
  * Emerging QR card that appears beneath the raised snow globe pedestal.
- * Encodes the Contributor URL by default; hosts may toggle View-only or Archive links.
+ * Uses plain-language permission labels and provides a selectable fallback if clipboard fails.
  * NEVER renders or encodes the Host Admin link inside guest-facing share cards.
  */
 export function ShareCard({ reducedMotion }: ShareCardProps) {
@@ -32,13 +32,13 @@ export function ShareCard({ reducedMotion }: ShareCardProps) {
   const [shareMode, setShareMode] = useState<ShareMode>('contribute');
   const [qrSvg, setQrSvg] = useState<string>('');
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
 
   const open = experienceState === 'share';
   const trapRef = useFocusTrap(open);
 
   const isHostWithKeys = Boolean(event?.role === 'admin' && hostBundle);
 
-  // Determine the safe shareable URL based on role (never exposes admin token!)
   const shareUrl = useMemo(() => {
     if (!event) return '';
     const base = window.location.href.split('#')[0] ?? window.location.origin;
@@ -62,7 +62,6 @@ export function ShareCard({ reducedMotion }: ShareCardProps) {
       );
     }
 
-    // Non-host contributor or viewer shares their own safe current link
     if (activeToken && event.role !== 'admin') {
       return buildFullCapabilityUrl(
         base,
@@ -74,6 +73,11 @@ export function ShareCard({ reducedMotion }: ShareCardProps) {
   }, [event, isHostWithKeys, hostBundle, shareMode, activeToken]);
 
   useEffect(() => {
+    setCopied(false);
+    setCopyFailed(false);
+  }, [shareMode, open]);
+
+  useEffect(() => {
     if (!open || !shareUrl) {
       setQrSvg('');
       return;
@@ -83,8 +87,8 @@ export function ShareCard({ reducedMotion }: ShareCardProps) {
       type: 'svg',
       margin: 2,
       color: {
-        dark: '#26211E',
-        light: '#FAF7F1',
+        dark: '#1D1815',
+        light: '#F6F0E5',
       },
       errorCorrectionLevel: 'M',
     })
@@ -107,22 +111,24 @@ export function ShareCard({ reducedMotion }: ShareCardProps) {
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopied(true);
+      setCopyFailed(false);
       showToast('Keepsake link copied');
       window.setTimeout(() => setCopied(false), 2200);
     } catch {
-      showToast('Copy failed — select the link manually');
+      setCopyFailed(true);
+      showToast('Clipboard unavailable — select the link below to copy');
     }
   };
 
   const activeLabel = isHostWithKeys
     ? shareMode === 'contribute'
-      ? 'Contributor QR · View & add photos'
+      ? 'Guests can view the globe, shake it, and add photos.'
       : shareMode === 'view'
-        ? 'Viewer QR · View-only keepsake'
-        : 'Family Archive · View all past years'
+        ? 'Guests can view and shake the globe without adding photos.'
+        : 'View-only shelf showing 2026 and future holiday globes.'
     : event.role === 'contribute'
-      ? 'Contributor QR · Scan to add photos'
-      : 'Viewer QR · Scan to view keepsake';
+      ? 'Anyone with this link can view the globe and add photos.'
+      : 'Anyone with this link can view and shake this keepsake.';
 
   return (
     <section
@@ -146,13 +152,17 @@ export function ShareCard({ reducedMotion }: ShareCardProps) {
             onClick={() => closeShare(reducedMotion)}
             data-testid="close-share-button"
           >
-            <ArrowLeft size={15} />
+            <ArrowLeft size={15} aria-hidden="true" />
             <span>Globe</span>
           </button>
         </div>
 
         {isHostWithKeys && (
-          <div className="share-mode-tabs" role="tablist" aria-label="Link permission type">
+          <div
+            className="share-mode-tabs"
+            role="tablist"
+            aria-label="Choose what this link allows"
+          >
             <button
               type="button"
               role="tab"
@@ -160,7 +170,7 @@ export function ShareCard({ reducedMotion }: ShareCardProps) {
               className={`share-tab ${shareMode === 'contribute' ? 'is-active' : ''}`}
               onClick={() => setShareMode('contribute')}
             >
-              Contributor
+              Add &amp; view
             </button>
             <button
               type="button"
@@ -169,7 +179,7 @@ export function ShareCard({ reducedMotion }: ShareCardProps) {
               className={`share-tab ${shareMode === 'view' ? 'is-active' : ''}`}
               onClick={() => setShareMode('view')}
             >
-              View-only
+              View only
             </button>
             {hostBundle?.archiveToken && (
               <button
@@ -179,7 +189,7 @@ export function ShareCard({ reducedMotion }: ShareCardProps) {
                 className={`share-tab ${shareMode === 'archive' ? 'is-active' : ''}`}
                 onClick={() => setShareMode('archive')}
               >
-                Archive
+                Yearly archive
               </button>
             )}
           </div>
@@ -190,7 +200,7 @@ export function ShareCard({ reducedMotion }: ShareCardProps) {
             <div
               className="qr-frame"
               role="img"
-              aria-label={`QR code for ${activeLabel}`}
+              aria-label={`QR code: ${activeLabel}`}
               data-testid="qr-svg-container"
               dangerouslySetInnerHTML={{ __html: qrSvg }}
             />
@@ -198,34 +208,52 @@ export function ShareCard({ reducedMotion }: ShareCardProps) {
             <div className="qr-frame qr-empty">
               <p>
                 {event.role === 'admin'
-                  ? 'Guest share links are issued when you create an event on this device. Save your contributor link from creation to share with guests.'
+                  ? 'Guest share links are issued when you create a globe on this device. Use the invite links saved at creation to share with guests.'
                   : 'Generating QR code…'}
               </p>
             </div>
           )}
 
           {shareUrl && (
-            <div className="share-link-row">
-              <div className="share-link-preview" title={shareUrl}>
-                <Link2 size={14} aria-hidden="true" />
-                <span>{shareUrl}</span>
+            <div className="share-link-stack">
+              <div className="share-link-row">
+                <div className="share-link-preview">
+                  <Link2 size={14} aria-hidden="true" />
+                  <input
+                    type="text"
+                    readOnly
+                    value={shareUrl}
+                    aria-label="Shareable keepsake link"
+                    onFocus={(e) => e.currentTarget.select()}
+                    className="share-link-input"
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="primary-btn"
+                  onClick={() => void handleCopy()}
+                  data-testid="copy-share-link-button"
+                >
+                  {copied ? (
+                    <Check size={15} aria-hidden="true" />
+                  ) : (
+                    <Copy size={15} aria-hidden="true" />
+                  )}
+                  <span>{copied ? 'Copied' : 'Copy link'}</span>
+                </button>
               </div>
-              <button
-                type="button"
-                className="primary-btn"
-                onClick={() => void handleCopy()}
-                data-testid="copy-share-link-button"
-              >
-                {copied ? <Check size={15} /> : <Copy size={15} />}
-                <span>{copied ? 'Copied' : 'Copy link'}</span>
-              </button>
+              {copyFailed && (
+                <p className="field-helper-text">
+                  Select the link above to copy it manually.
+                </p>
+              )}
             </div>
           )}
 
           {runtimeMode === 'demo' && (
             <p className="share-demo-note">
-              Local Demo Mode stores photos inside this browser. Connect the
-              Cloudflare Worker API to let guests contribute from separate phones.
+              Local Demo Mode stores photos inside this browser. Shared Mode lets
+              guests contribute from separate phones.
             </p>
           )}
         </div>

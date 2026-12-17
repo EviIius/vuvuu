@@ -7,27 +7,31 @@ import {
   KEEPSAKE_LIMITS,
   type CreateEventResponse,
 } from '@keepsake/shared';
-import { Check, Copy, Loader2, ShieldAlert, Sparkles, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Copy,
+  Loader2,
+  RefreshCw,
+  ShieldAlert,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusTrap } from '../accessibility/hooks';
 import { getTurnstileSiteKey } from '../backend/runtime';
+import {
+  loadTurnstileApi,
+  type TurnstileStatus,
+} from '../backend/turnstile';
 import { useKeepsakeStore } from '../states/store';
 
-declare global {
-  interface Window {
-    turnstile?: {
-      render: (
-        el: HTMLElement,
-        opts: {
-          sitekey: string;
-          theme?: 'light' | 'dark' | 'auto';
-          callback: (token: string) => void;
-          'expired-callback'?: () => void;
-        }
-      ) => string;
-      remove?: (widgetId: string) => void;
-    };
-  }
+interface FieldErrors {
+  title?: string;
+  year?: string;
+  familyName?: string;
+  verification?: string;
 }
 
 export function CreateEventModal() {
@@ -39,71 +43,151 @@ export function CreateEventModal() {
   const showToast = useKeepsakeStore((s) => s.showToast);
 
   const trapRef = useFocusTrap(open);
-  const turnstileRef = useRef<HTMLDivElement | null>(null);
+  const turnstileSlotRef = useRef<HTMLDivElement | null>(null);
+  const widgetIdRef = useRef<string | null>(null);
   const turnstileSiteKey = getTurnstileSiteKey();
+  const requiresVerification = runtimeMode === 'shared' && Boolean(turnstileSiteKey);
 
+  // Preserve draft fields cleanly across verification retries and transient failures
   const [title, setTitle] = useState('Christmas Eve 2026');
-  const [year, setYear] = useState(2026);
+  const [year, setYear] = useState('2026');
   const [familyName, setFamilyName] = useState('');
   const [attachToCurrentFamily, setAttachToCurrentFamily] = useState(false);
-  const [turnstileToken, setTurnstileToken] = useState<string | undefined>(
-    undefined
-  );
+
+  const [turnstileToken, setTurnstileToken] = useState<string | undefined>(undefined);
+  const [verificationStatus, setVerificationStatus] =
+    useState<TurnstileStatus>('idle');
+  const [verificationMessage, setVerificationMessage] = useState<string>('');
+  const [verificationAttempt, setVerificationAttempt] = useState(0);
+  const [forceReloadNext, setForceReloadNext] = useState(false);
+
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [created, setCreated] = useState<CreateEventResponse | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [manualCopyKey, setManualCopyKey] = useState<string | null>(null);
+
+  const cleanupWidget = useCallback(() => {
+    if (widgetIdRef.current && window.turnstile?.remove) {
+      try {
+        window.turnstile.remove(widgetIdRef.current);
+      } catch {
+        // Ignore already-removed widget errors
+      }
+    }
+    widgetIdRef.current = null;
+    if (turnstileSlotRef.current) {
+      turnstileSlotRef.current.innerHTML = '';
+    }
+  }, []);
 
   useEffect(() => {
     if (!open) {
+      cleanupWidget();
       setCreated(null);
-      setError(null);
+      setSubmitError(null);
+      setFieldErrors({});
       setBusy(false);
       setCopiedKey(null);
+      setManualCopyKey(null);
       setTurnstileToken(undefined);
+      setVerificationStatus('idle');
+      setVerificationMessage('');
+      setForceReloadNext(false);
     }
-  }, [open]);
+  }, [open, cleanupWidget]);
 
-  // Mount Cloudflare Turnstile widget automatically when VITE_TURNSTILE_SITE_KEY is configured
+  // Mount Cloudflare Turnstile widget explicitly with loading / verified / expired / unavailable states
   useEffect(() => {
-    if (!open || created || runtimeMode !== 'shared' || !turnstileSiteKey) {
+    if (!open || created || !requiresVerification || !turnstileSiteKey) {
       return;
     }
 
-    let widgetId: string | null = null;
-    const renderWidget = () => {
-      if (!turnstileRef.current || !window.turnstile) return;
-      widgetId = window.turnstile.render(turnstileRef.current, {
-        sitekey: turnstileSiteKey,
-        theme: 'light',
-        callback: (tok) => setTurnstileToken(tok),
-        'expired-callback': () => setTurnstileToken(undefined),
-      });
-    };
+    let active = true;
+    cleanupWidget();
+    setTurnstileToken(undefined);
+    setVerificationStatus('loading');
+    setVerificationMessage('Loading verification check…');
 
-    if (window.turnstile) {
-      renderWidget();
-    } else {
-      const existingScript = document.querySelector(
-        'script[data-turnstile="true"]'
-      );
-      if (!existingScript) {
-        const script = document.createElement('script');
-        script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-        script.async = true;
-        script.defer = true;
-        script.dataset.turnstile = 'true';
-        script.onload = renderWidget;
-        document.head.appendChild(script);
-      }
-    }
+    loadTurnstileApi({ forceReload: forceReloadNext, timeoutMs: 10_000 })
+      .then((api) => {
+        if (!active || !turnstileSlotRef.current) return;
+        setForceReloadNext(false);
+        try {
+          const widgetId = api.render(turnstileSlotRef.current, {
+            sitekey: turnstileSiteKey,
+            theme: 'light',
+            size: 'flexible',
+            callback: (tok) => {
+              if (!active) return;
+              setTurnstileToken(tok);
+              setVerificationStatus('verified');
+              setVerificationMessage('Verification complete.');
+              setFieldErrors((prev) =>
+                prev.verification ? { ...prev, verification: undefined } : prev
+              );
+            },
+            'expired-callback': () => {
+              if (!active) return;
+              setTurnstileToken(undefined);
+              setVerificationStatus('expired');
+              setVerificationMessage(
+                'Verification expired. Retry below — your form details are safe.'
+              );
+            },
+            'timeout-callback': () => {
+              if (!active) return;
+              setTurnstileToken(undefined);
+              setVerificationStatus('expired');
+              setVerificationMessage(
+                'Verification timed out. Retry below to continue.'
+              );
+            },
+            'error-callback': () => {
+              if (!active) return;
+              setTurnstileToken(undefined);
+              setVerificationStatus('unavailable');
+              setVerificationMessage(
+                'Verification could not complete. Check your connection or content blocker, then retry.'
+              );
+            },
+          });
+          widgetIdRef.current = widgetId;
+          setVerificationStatus('ready');
+          setVerificationMessage(
+            'Complete the quick verification check above to create your snow globe.'
+          );
+        } catch {
+          if (!active) return;
+          setVerificationStatus('unavailable');
+          setVerificationMessage(
+            'Verification widget could not initialize. Press Retry verification below.'
+          );
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setTurnstileToken(undefined);
+        setVerificationStatus('unavailable');
+        setVerificationMessage(
+          'Verification could not load right now. Check your connection or content blocker, then retry.'
+        );
+      });
 
     return () => {
-      if (widgetId && window.turnstile?.remove) {
-        window.turnstile.remove(widgetId);
-      }
+      active = false;
+      cleanupWidget();
     };
-  }, [open, created, runtimeMode, turnstileSiteKey]);
+  }, [
+    open,
+    created,
+    requiresVerification,
+    turnstileSiteKey,
+    verificationAttempt,
+    forceReloadNext,
+    cleanupWidget,
+  ]);
 
   if (!open) return null;
 
@@ -111,10 +195,63 @@ export function CreateEventModal() {
     hostBundle?.familyPublicId && hostBundle?.familyAdminToken
   );
 
+  const handleRetryVerification = () => {
+    setSubmitError(null);
+    setFieldErrors((prev) => ({ ...prev, verification: undefined }));
+    setTurnstileToken(undefined);
+    setForceReloadNext(verificationStatus === 'unavailable');
+    setVerificationAttempt((n) => n + 1);
+  };
+
+  const validateFields = (): FieldErrors => {
+    const errors: FieldErrors = {};
+    const trimmedTitle = title.trim();
+    if (!trimmedTitle) {
+      errors.title = 'Enter a title for your gathering.';
+    } else if (trimmedTitle.length > KEEPSAKE_LIMITS.MAX_TITLE_LENGTH) {
+      errors.title = `Keep the title under ${KEEPSAKE_LIMITS.MAX_TITLE_LENGTH} characters.`;
+    }
+
+    const parsedYear = Number(year);
+    if (
+      !Number.isInteger(parsedYear) ||
+      parsedYear < KEEPSAKE_LIMITS.MIN_EVENT_YEAR ||
+      parsedYear > KEEPSAKE_LIMITS.MAX_EVENT_YEAR
+    ) {
+      errors.year = `Choose a year between ${KEEPSAKE_LIMITS.MIN_EVENT_YEAR} and ${KEEPSAKE_LIMITS.MAX_EVENT_YEAR}.`;
+    }
+
+    if (
+      !attachToCurrentFamily &&
+      familyName.trim().length > KEEPSAKE_LIMITS.MAX_FAMILY_NAME_LENGTH
+    ) {
+      errors.familyName = `Keep the archive name under ${KEEPSAKE_LIMITS.MAX_FAMILY_NAME_LENGTH} characters.`;
+    }
+
+    if (requiresVerification && !turnstileToken) {
+      errors.verification =
+        verificationStatus === 'unavailable'
+          ? 'Verification is unavailable. Use Retry verification above before creating.'
+          : verificationStatus === 'expired'
+            ? 'Your verification expired. Retry verification above to continue.'
+            : 'Complete the verification check above before creating your snow globe.';
+    }
+
+    return errors;
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busy) return;
-    setError(null);
+
+    const nextErrors = validateFields();
+    setFieldErrors(nextErrors);
+    setSubmitError(null);
+
+    if (Object.keys(nextErrors).length > 0) {
+      return;
+    }
+
     setBusy(true);
 
     try {
@@ -138,11 +275,31 @@ export function CreateEventModal() {
       setCreated(response);
       showToast('Your new Keepsake snow globe is ready');
     } catch (err) {
-      setError(
+      const msg =
         err instanceof Error
           ? err.message
-          : 'Could not create Keepsake. Please check your details.'
-      );
+          : 'Could not create Keepsake. Please check your details and try again.';
+      setSubmitError(msg);
+
+      // Turnstile tokens are single-use: reset verification cleanly while keeping all entered draft fields intact
+      if (requiresVerification) {
+        setTurnstileToken(undefined);
+        if (widgetIdRef.current && window.turnstile?.reset) {
+          try {
+            window.turnstile.reset(widgetIdRef.current);
+            setVerificationStatus('ready');
+            setVerificationMessage(
+              'Verification was reset after that attempt. Complete it again to retry.'
+            );
+          } catch {
+            setVerificationStatus('expired');
+            setVerificationMessage('Please retry verification before submitting again.');
+          }
+        } else {
+          setVerificationStatus('expired');
+          setVerificationMessage('Please retry verification before submitting again.');
+        }
+      }
     } finally {
       setBusy(false);
     }
@@ -154,16 +311,22 @@ export function CreateEventModal() {
     try {
       await navigator.clipboard.writeText(url);
       setCopiedKey(key);
+      setManualCopyKey(null);
       showToast('Link copied');
       window.setTimeout(() => setCopiedKey(null), 2000);
     } catch {
-      showToast('Copy failed');
+      setManualCopyKey(key);
+      showToast('Clipboard unavailable — select and copy the link below');
     }
   };
 
+  const errorList = Object.values(fieldErrors).filter(Boolean) as string[];
+  const submitBlockedByVerification =
+    requiresVerification && verificationStatus !== 'verified';
+
   return (
     <div
-      className="sheet-backdrop"
+      className="sheet-backdrop sheet-backdrop-mobile-bottom"
       role="presentation"
       onClick={(e) => {
         if (e.target === e.currentTarget && !busy) setCreateModalOpen(false);
@@ -178,6 +341,8 @@ export function CreateEventModal() {
         data-testid="create-event-modal"
         tabIndex={-1}
       >
+        <div className="sheet-drag-handle" aria-hidden="true" />
+
         <div className="dialog-header">
           <div>
             <h2 id="create-keepsake-title" className="dialog-title">
@@ -201,7 +366,25 @@ export function CreateEventModal() {
         </div>
 
         {!created ? (
-          <form onSubmit={handleSubmit} className="upload-form">
+          <form onSubmit={handleSubmit} className="upload-form" noValidate>
+            {errorList.length > 1 && (
+              <div
+                className="form-error-summary"
+                role="alert"
+                data-testid="create-error-summary"
+              >
+                <AlertCircle size={16} aria-hidden="true" />
+                <div>
+                  <strong>Please resolve {errorList.length} items before creating:</strong>
+                  <ul>
+                    {errorList.map((msg) => (
+                      <li key={msg}>{msg}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            )}
+
             <div className="field-group">
               <label htmlFor="event-title-input" className="field-label">
                 Gathering title
@@ -212,10 +395,22 @@ export function CreateEventModal() {
                 required
                 maxLength={KEEPSAKE_LIMITS.MAX_TITLE_LENGTH}
                 value={title}
-                onChange={(e) => setTitle(e.target.value)}
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  if (fieldErrors.title) {
+                    setFieldErrors((prev) => ({ ...prev, title: undefined }));
+                  }
+                }}
                 placeholder="Christmas at Nana’s"
-                className="text-input"
+                className={`text-input ${fieldErrors.title ? 'is-invalid' : ''}`}
+                aria-invalid={Boolean(fieldErrors.title)}
+                aria-describedby={fieldErrors.title ? 'event-title-error' : undefined}
               />
+              {fieldErrors.title && (
+                <p id="event-title-error" className="field-error-text" role="alert">
+                  {fieldErrors.title}
+                </p>
+              )}
             </div>
 
             <div className="field-row">
@@ -226,26 +421,34 @@ export function CreateEventModal() {
                 <input
                   id="event-year-input"
                   type="number"
+                  inputMode="numeric"
                   required
                   min={KEEPSAKE_LIMITS.MIN_EVENT_YEAR}
                   max={KEEPSAKE_LIMITS.MAX_EVENT_YEAR}
                   value={year}
-                  onChange={(e) => setYear(Number(e.target.value))}
-                  className="text-input"
+                  onChange={(e) => {
+                    setYear(e.target.value);
+                    if (fieldErrors.year) {
+                      setFieldErrors((prev) => ({ ...prev, year: undefined }));
+                    }
+                  }}
+                  className={`text-input ${fieldErrors.year ? 'is-invalid' : ''}`}
+                  aria-invalid={Boolean(fieldErrors.year)}
+                  aria-describedby={fieldErrors.year ? 'event-year-error' : undefined}
                 />
+                {fieldErrors.year && (
+                  <p id="event-year-error" className="field-error-text" role="alert">
+                    {fieldErrors.year}
+                  </p>
+                )}
               </div>
 
               <div className="field-group">
-                <label htmlFor="event-edition-display" className="field-label">
-                  Edition
-                </label>
-                <input
-                  id="event-edition-display"
-                  type="text"
-                  value="Snowglobe Shuffle"
-                  disabled
-                  className="text-input"
-                />
+                <span className="field-label">Edition</span>
+                <div className="static-meta-box" data-testid="edition-metadata">
+                  <span className="static-meta-title">Snowglobe Shuffle</span>
+                  <span className="static-meta-sub">Blue Hour · {year || '2026'}</span>
+                </div>
               </div>
             </div>
 
@@ -270,31 +473,113 @@ export function CreateEventModal() {
                   type="text"
                   maxLength={KEEPSAKE_LIMITS.MAX_FAMILY_NAME_LENGTH}
                   value={familyName}
-                  onChange={(e) => setFamilyName(e.target.value)}
+                  onChange={(e) => {
+                    setFamilyName(e.target.value);
+                    if (fieldErrors.familyName) {
+                      setFieldErrors((prev) => ({ ...prev, familyName: undefined }));
+                    }
+                  }}
                   placeholder="The Rivera Family Holidays"
-                  className="text-input"
+                  className={`text-input ${fieldErrors.familyName ? 'is-invalid' : ''}`}
+                  aria-invalid={Boolean(fieldErrors.familyName)}
+                  aria-describedby={
+                    fieldErrors.familyName ? 'family-name-error' : undefined
+                  }
                 />
-              </div>
-            )}
-
-            {runtimeMode === 'shared' && turnstileSiteKey && (
-              <div className="turnstile-wrap">
-                <div ref={turnstileRef} className="turnstile-slot" />
-                {!turnstileToken && (
-                  <p className="capability-link-desc">
-                    Complete the quick verification check above to enable creation.
+                {fieldErrors.familyName && (
+                  <p id="family-name-error" className="field-error-text" role="alert">
+                    {fieldErrors.familyName}
                   </p>
                 )}
               </div>
             )}
 
-            {error && (
-              <p className="form-error" role="alert">
-                {error}
+            {requiresVerification && (
+              <div
+                className={`turnstile-region is-${verificationStatus}`}
+                data-testid="turnstile-region"
+                data-status={verificationStatus}
+              >
+                <div className="turnstile-region-head">
+                  <span className="field-label">Human verification</span>
+                  <span className={`verification-pill is-${verificationStatus}`}>
+                    {verificationStatus === 'loading' && (
+                      <>
+                        <Loader2 size={12} className="spin" aria-hidden="true" />
+                        <span>Loading…</span>
+                      </>
+                    )}
+                    {verificationStatus === 'ready' && <span>Required</span>}
+                    {verificationStatus === 'verified' && (
+                      <>
+                        <CheckCircle2 size={12} aria-hidden="true" />
+                        <span>Verified</span>
+                      </>
+                    )}
+                    {verificationStatus === 'expired' && <span>Expired</span>}
+                    {verificationStatus === 'unavailable' && <span>Unavailable</span>}
+                  </span>
+                </div>
+
+                <div className="turnstile-slot-frame">
+                  <div ref={turnstileSlotRef} className="turnstile-slot" />
+                  {verificationStatus === 'loading' && (
+                    <div className="turnstile-placeholder" role="status">
+                      <Loader2 size={18} className="spin" aria-hidden="true" />
+                      <span>Preparing Cloudflare verification…</span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="turnstile-status-row">
+                  <p
+                    className={`turnstile-status-text ${
+                      verificationStatus === 'unavailable' ||
+                      verificationStatus === 'expired'
+                        ? 'is-warning'
+                        : ''
+                    }`}
+                    role={
+                      verificationStatus === 'unavailable' ||
+                      verificationStatus === 'expired'
+                        ? 'alert'
+                        : 'status'
+                    }
+                    aria-live="polite"
+                    data-testid="turnstile-status-message"
+                  >
+                    {verificationMessage}
+                  </p>
+
+                  {(verificationStatus === 'expired' ||
+                    verificationStatus === 'unavailable') && (
+                    <button
+                      type="button"
+                      className="secondary-btn retry-verify-btn"
+                      onClick={handleRetryVerification}
+                      data-testid="retry-verification-button"
+                    >
+                      <RefreshCw size={14} aria-hidden="true" />
+                      <span>Retry verification</span>
+                    </button>
+                  )}
+                </div>
+
+                {fieldErrors.verification && (
+                  <p className="field-error-text" role="alert">
+                    {fieldErrors.verification}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {submitError && (
+              <p className="form-error" role="alert" data-testid="create-submit-error">
+                {submitError}
               </p>
             )}
 
-            <div className="dialog-actions">
+            <div className="dialog-actions upload-sticky-actions">
               <button
                 type="button"
                 className="secondary-btn"
@@ -305,14 +590,8 @@ export function CreateEventModal() {
               </button>
               <button
                 type="submit"
-                className="primary-btn"
-                disabled={
-                  busy ||
-                  !title.trim() ||
-                  (runtimeMode === 'shared' &&
-                    Boolean(turnstileSiteKey) &&
-                    !turnstileToken)
-                }
+                className="primary-btn upload-submit-btn"
+                disabled={busy || !title.trim() || submitBlockedByVerification}
                 data-testid="submit-create-event"
               >
                 {busy ? (
@@ -335,8 +614,8 @@ export function CreateEventModal() {
               [
                 {
                   key: 'contribute',
-                  label: 'Contributor link (share with guests)',
-                  desc: 'Lets attendees view the globe and add photos.',
+                  label: 'Guests who can add photos',
+                  desc: 'Anyone with this link can view the snow globe and add photos.',
                   url: buildFullCapabilityUrl(
                     base,
                     buildEventHash(
@@ -348,7 +627,7 @@ export function CreateEventModal() {
                 {
                   key: 'view',
                   label: 'View-only keepsake link',
-                  desc: 'Safe to share with relatives who only need to browse.',
+                  desc: 'Lets family and friends view and shake the globe without adding photos.',
                   url: buildFullCapabilityUrl(
                     base,
                     buildEventHash(
@@ -361,8 +640,8 @@ export function CreateEventModal() {
                   ? [
                       {
                         key: 'archive',
-                        label: 'Annual archive link (view-only)',
-                        desc: 'Stable multi-year shelf covering 2026 and future holidays.',
+                        label: 'Yearly archive link (view-only)',
+                        desc: 'A single shelf showing 2026 and any future editions you attach.',
                         url: buildFullCapabilityUrl(
                           base,
                           buildArchiveHash(
@@ -376,7 +655,7 @@ export function CreateEventModal() {
                 {
                   key: 'admin',
                   label: 'Private host link (keep secret)',
-                  desc: 'Rename, hide/delete photos, close uploads, or delete the event.',
+                  desc: 'Lets you rename the gathering, hide or delete photos, close uploads, or delete the globe.',
                   url: buildFullCapabilityUrl(
                     base,
                     buildManageHash(
@@ -408,6 +687,7 @@ export function CreateEventModal() {
                     type="text"
                     readOnly
                     value={item.url}
+                    onFocus={(e) => e.currentTarget.select()}
                     aria-label={item.label}
                     className="capability-input"
                     data-testid={`created-link-${item.key}`}
@@ -425,13 +705,18 @@ export function CreateEventModal() {
                     <span>{copiedKey === item.key ? 'Copied' : 'Copy'}</span>
                   </button>
                 </div>
+                {manualCopyKey === item.key && (
+                  <p className="field-helper-text">
+                    Tap the link field above to select and copy it manually.
+                  </p>
+                )}
               </div>
             ))}
 
-            <div className="dialog-actions">
+            <div className="dialog-actions upload-sticky-actions">
               <button
                 type="button"
-                className="primary-btn"
+                className="primary-btn upload-submit-btn"
                 onClick={() => setCreateModalOpen(false)}
                 data-testid="done-creating-event"
               >
