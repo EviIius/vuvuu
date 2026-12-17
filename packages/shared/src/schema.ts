@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   ALLOWED_IMAGE_MIME_TYPES,
+  countGraphemes,
   DEFAULT_THEME_ID,
   KEEPSAKE_LIMITS,
   THEME_IDS,
@@ -10,7 +11,20 @@ const optionalTrimmedString = (max: number) =>
   z
     .string()
     .transform((s) => s.trim())
-    .refine((s) => s.length <= max, { message: `Must be at most ${max} characters.` })
+    .refine((s) => countGraphemes(s) <= max, {
+      message: `Must be at most ${max} characters.`,
+    })
+    .transform((s) => (s.length === 0 ? null : s))
+    .nullable()
+    .optional();
+
+const optionalTrimmedMultilineString = (max: number) =>
+  z
+    .string()
+    .transform((s) => s.replace(/\r\n?/g, '\n').trim())
+    .refine((s) => countGraphemes(s) <= max, {
+      message: `Must be at most ${max} characters.`,
+    })
     .transform((s) => (s.length === 0 ? null : s))
     .nullable()
     .optional();
@@ -24,10 +38,9 @@ export const CreateEventRequestSchema = z.object({
     .string()
     .trim()
     .min(1, 'Please give your Keepsake a title.')
-    .max(
-      KEEPSAKE_LIMITS.MAX_TITLE_LENGTH,
-      `Title must be ${KEEPSAKE_LIMITS.MAX_TITLE_LENGTH} characters or fewer.`
-    ),
+    .refine((s) => countGraphemes(s) <= KEEPSAKE_LIMITS.MAX_TITLE_LENGTH, {
+      message: `Title must be ${KEEPSAKE_LIMITS.MAX_TITLE_LENGTH} characters or fewer.`,
+    }),
   year: z
     .number()
     .int()
@@ -35,6 +48,9 @@ export const CreateEventRequestSchema = z.object({
     .max(KEEPSAKE_LIMITS.MAX_EVENT_YEAR),
   themeId: ThemeIdSchema.default(DEFAULT_THEME_ID),
   familyDisplayName: optionalTrimmedString(KEEPSAKE_LIMITS.MAX_FAMILY_NAME_LENGTH),
+  giftRecipient: optionalTrimmedString(KEEPSAKE_LIMITS.MAX_GIFT_RECIPIENT_LENGTH),
+  giftMessage: optionalTrimmedMultilineString(KEEPSAKE_LIMITS.MAX_GIFT_MESSAGE_LENGTH),
+  giftSignature: optionalTrimmedString(KEEPSAKE_LIMITS.MAX_GIFT_SIGNATURE_LENGTH),
   existingFamilyPublicId: z
     .string()
     .trim()
@@ -47,6 +63,7 @@ export const CreateEventRequestSchema = z.object({
 export const InitMemoryRequestSchema = z.object({
   contributorAlias: optionalTrimmedString(KEEPSAKE_LIMITS.MAX_ALIAS_LENGTH),
   caption: optionalTrimmedString(KEEPSAKE_LIMITS.MAX_CAPTION_LENGTH),
+  note: optionalTrimmedMultilineString(KEEPSAKE_LIMITS.MAX_MEMORY_NOTE_LENGTH),
   width: z.number().int().min(16).max(KEEPSAKE_LIMITS.DISPLAY_MAX_LONG_EDGE),
   height: z.number().int().min(16).max(KEEPSAKE_LIMITS.DISPLAY_MAX_LONG_EDGE),
   mimeType: AllowedMimeTypeSchema,
@@ -68,17 +85,36 @@ export const PatchEventRequestSchema = z
       .string()
       .trim()
       .min(1)
-      .max(KEEPSAKE_LIMITS.MAX_TITLE_LENGTH)
+      .refine((s) => countGraphemes(s) <= KEEPSAKE_LIMITS.MAX_TITLE_LENGTH, {
+        message: `Title must be ${KEEPSAKE_LIMITS.MAX_TITLE_LENGTH} characters or fewer.`,
+      })
       .optional(),
     uploadsOpen: z.boolean().optional(),
+    giftRecipient: optionalTrimmedString(KEEPSAKE_LIMITS.MAX_GIFT_RECIPIENT_LENGTH),
+    giftMessage: optionalTrimmedMultilineString(KEEPSAKE_LIMITS.MAX_GIFT_MESSAGE_LENGTH),
+    giftSignature: optionalTrimmedString(KEEPSAKE_LIMITS.MAX_GIFT_SIGNATURE_LENGTH),
   })
-  .refine((v) => v.title !== undefined || v.uploadsOpen !== undefined, {
+  .refine(
+    (v) =>
+      v.title !== undefined ||
+      v.uploadsOpen !== undefined ||
+      v.giftRecipient !== undefined ||
+      v.giftMessage !== undefined ||
+      v.giftSignature !== undefined,
+    {
+      message: 'At least one field must be updated.',
+    }
+  );
+
+export const PatchMemoryRequestSchema = z
+  .object({
+    hidden: z.boolean().optional(),
+    note: optionalTrimmedMultilineString(KEEPSAKE_LIMITS.MAX_MEMORY_NOTE_LENGTH),
+    expectedNote: z.string().nullable().optional(),
+  })
+  .refine((v) => v.hidden !== undefined || v.note !== undefined, {
     message: 'At least one field must be updated.',
   });
-
-export const PatchMemoryRequestSchema = z.object({
-  hidden: z.boolean(),
-});
 
 export const PortableKeepsakePackageSchema = z.object({
   format: z.literal('keepsake-local-v1'),
@@ -92,6 +128,9 @@ export const PortableKeepsakePackageSchema = z.object({
     year: z.number().int().min(KEEPSAKE_LIMITS.MIN_EVENT_YEAR).max(KEEPSAKE_LIMITS.MAX_EVENT_YEAR),
     title: z.string().min(1).max(KEEPSAKE_LIMITS.MAX_TITLE_LENGTH),
     themeId: ThemeIdSchema,
+    giftRecipient: optionalTrimmedString(KEEPSAKE_LIMITS.MAX_GIFT_RECIPIENT_LENGTH),
+    giftMessage: optionalTrimmedMultilineString(KEEPSAKE_LIMITS.MAX_GIFT_MESSAGE_LENGTH),
+    giftSignature: optionalTrimmedString(KEEPSAKE_LIMITS.MAX_GIFT_SIGNATURE_LENGTH),
     uploadsOpen: z.boolean(),
     createdAt: z.string(),
   }),
@@ -101,6 +140,7 @@ export const PortableKeepsakePackageSchema = z.object({
         id: z.string().min(4).max(64),
         contributorAlias: z.string().max(KEEPSAKE_LIMITS.MAX_ALIAS_LENGTH).nullable(),
         caption: z.string().max(KEEPSAKE_LIMITS.MAX_CAPTION_LENGTH).nullable(),
+        note: optionalTrimmedMultilineString(KEEPSAKE_LIMITS.MAX_MEMORY_NOTE_LENGTH),
         width: z.number().int().min(16).max(KEEPSAKE_LIMITS.DISPLAY_MAX_LONG_EDGE),
         height: z.number().int().min(16).max(KEEPSAKE_LIMITS.DISPLAY_MAX_LONG_EDGE),
         mimeType: AllowedMimeTypeSchema,

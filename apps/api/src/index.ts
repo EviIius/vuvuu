@@ -188,6 +188,7 @@ export function createWorkerApp(deps: ApiDependencies = {}) {
               error: {
                 code: err.code,
                 message: err.message,
+                ...(err.details ? { details: err.details } : {}),
               },
             },
             err.status,

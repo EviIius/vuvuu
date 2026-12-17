@@ -15,6 +15,7 @@ export interface UploadMemoryPayload {
   derivatives: ProcessedImageDerivatives;
   contributorAlias?: string | null;
   caption?: string | null;
+  note?: string | null;
 }
 
 export interface UploadedMemoryResult {
@@ -161,11 +162,18 @@ export class MediaBlobCache {
 export class ApiClientError extends Error {
   readonly status: number;
   readonly code: string;
+  readonly details?: Record<string, unknown>;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details?: Record<string, unknown>
+  ) {
     super(message);
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -223,12 +231,20 @@ export class CloudflareApiClient implements KeepsakeDataClient {
     }
 
     if (!res.ok) {
-      const errObj = (data as { error?: { code?: string; message?: string } } | null)
-        ?.error;
+      const errObj = (
+        data as {
+          error?: {
+            code?: string;
+            message?: string;
+            details?: Record<string, unknown>;
+          };
+        } | null
+      )?.error;
       throw new ApiClientError(
         res.status,
         errObj?.code ?? 'API_ERROR',
-        errObj?.message ?? `Request failed (${res.status}).`
+        errObj?.message ?? `Request failed (${res.status}).`,
+        errObj?.details
       );
     }
 
@@ -268,7 +284,7 @@ export class CloudflareApiClient implements KeepsakeDataClient {
     token: string,
     payload: UploadMemoryPayload
   ): Promise<UploadedMemoryResult> {
-    const { derivatives, contributorAlias, caption } = payload;
+    const { derivatives, contributorAlias, caption, note } = payload;
 
     const init = await this.requestJson<{
       memoryId: string;
@@ -284,6 +300,7 @@ export class CloudflareApiClient implements KeepsakeDataClient {
       body: JSON.stringify({
         contributorAlias: contributorAlias ?? null,
         caption: caption ?? null,
+        note: note ?? null,
         width: derivatives.displayWidth,
         height: derivatives.displayHeight,
         mimeType: derivatives.mimeType,

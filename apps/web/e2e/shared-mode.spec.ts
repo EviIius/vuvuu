@@ -127,26 +127,26 @@ test.describe('Keepsake Shared Mode, Public Sample Demo & Turnstile Recovery E2E
       );
       expect(hasOverflow).toBe(false);
 
-      // Shake #1 deterministically reveals first winter sample with Sample memory badge
+      // Shake #1 deterministically reveals first winter sample with Sample photo header & back-of-print note
       await page.getByTestId('demo-shake-button').click();
       const viewer = page.getByTestId('memory-reveal-modal');
       await expect(viewer).toBeVisible({ timeout: 6_000 });
-      await expect(page.getByTestId('sample-memory-badge')).toContainText(
-        'Sample memory'
+      await expect(page.getByTestId('viewer-header-counter')).toContainText(
+        'Sample photo · 1 of 4'
       );
-      await expect(viewer).toContainText('Wrapping gifts with twine and fresh pine');
+      await expect(viewer).toContainText('The last present');
 
       // Keyboard Right arrow advances to next sample cleanly
       await page.keyboard.press('ArrowRight');
-      await expect(viewer).toContainText('Gingerbread dough');
+      await expect(viewer).toContainText('Gingerbread afternoon');
       await page.keyboard.press('Escape');
       await expect(viewer).toBeHidden();
 
-      // Browse sample memories DOM tray lists all 4 bundled examples
+      // Browse sample photos warm paper album lists all 4 bundled examples
       await page.getByTestId('browse-memories-button').click();
-      const tray = page.getByTestId('memory-gallery');
-      await expect(tray).toBeVisible();
-      await expect(tray.locator('.gallery-item')).toHaveCount(4);
+      const album = page.getByTestId('memory-gallery');
+      await expect(album).toBeVisible();
+      await expect(album.locator('.album-item')).toHaveCount(4);
       await page.getByTestId('back-to-globe-button').click();
 
       // Demo MUST remain strictly isolated (zero API calls made!)
@@ -256,16 +256,25 @@ test.describe('Keepsake Shared Mode, Public Sample Demo & Turnstile Recovery E2E
       );
       await expect(guestPage.getByTestId('open-host-panel-button')).toHaveCount(0);
 
-      // 3. Guest uploads fixture photo
+      // 3. Guest uploads fixture photo via multi-file UploadSheet
       await guestPage.getByTestId('dock-add-memory').click();
       await guestPage.locator('#keepsake-photo-input').setInputFiles({
         name: 'shared-tree.png',
         mimeType: 'image/png',
         buffer: fixtureBuffer,
       });
-      await guestPage.locator('#memory-caption').fill('Lighting the star');
+      await expect(
+        guestPage.locator('[data-testid="upload-review-row"][data-status="ready"]')
+      ).toHaveCount(1, { timeout: 10_000 });
+      await guestPage
+        .getByLabel('Caption for shared-tree.png')
+        .fill('Lighting the star');
       await guestPage.locator('#memory-alias').fill('Uncle Leo');
       await guestPage.getByTestId('submit-memory-button').click();
+      await expect(guestPage.getByTestId('upload-back-to-globe-button')).toBeVisible({
+        timeout: 10_000,
+      });
+      await guestPage.getByTestId('upload-back-to-globe-button').click();
 
       // 4. Memory appears for guest
       await expect(guestPage.getByTestId('dock-gallery')).toContainText('1', {
@@ -279,33 +288,33 @@ test.describe('Keepsake Shared Mode, Public Sample Demo & Turnstile Recovery E2E
       );
       await guestPage.keyboard.press('Escape');
 
-      // 6. Gallery opens and closes
+      // 6. Album opens and closes
       await guestPage.getByTestId('dock-gallery').click();
       await expect(guestPage.getByTestId('memory-gallery')).toContainText(
         'Lighting the star'
       );
       await guestPage.getByTestId('back-to-globe-button').click();
 
-      // 7. Share QR renders for contributor (and never leaks admin token)
+      // 7. Share dialog & 4×6 table card QR render for contributor and never leak admin token
       await guestPage.getByTestId('dock-share').click();
-      await expect(
-        guestPage.locator('[data-testid="qr-svg-container"] svg')
-      ).toBeVisible();
+      await guestPage.getByTestId('make-table-card-button').click();
+      await expect(guestPage.getByTestId('table-card-qr-img')).toBeVisible();
       const guestHtml = await guestPage.content();
       const adminSecret = adminUrl.split('/').pop()!;
       expect(guestHtml).not.toContain(adminSecret);
-      await guestPage.getByTestId('close-share-button').click();
+      await guestPage.keyboard.press('Escape');
+      await expect(guestPage.getByTestId('table-card-proof')).toBeHidden();
 
-      // 8. Host refreshes and deletes memory
+      // 8. Host refreshes and deletes photo permanently
       await hostPage.reload();
       await expect(hostPage.getByTestId('dock-gallery')).toContainText('1');
       await hostPage.getByTestId('open-host-panel-button').click();
       await hostPage
         .getByTestId('host-moderation-panel')
-        .getByRole('button', { name: 'Delete memory permanently' })
+        .getByRole('button', { name: 'Delete photo permanently' })
         .click();
       await expect(hostPage.getByTestId('host-moderation-panel')).toContainText(
-        'No memories uploaded yet'
+        'No photos added yet'
       );
 
       // 9. Guest reloads -> memory is gone; event is retained
@@ -313,10 +322,7 @@ test.describe('Keepsake Shared Mode, Public Sample Demo & Turnstile Recovery E2E
       await expect(guestPage.getByTestId('event-title-display')).toContainText(
         'Shared Family Christmas'
       );
-      await guestPage.getByTestId('dock-gallery').click();
-      await expect(guestPage.getByTestId('memory-gallery')).toContainText(
-        'No memories placed yet'
-      );
+      await expect(guestPage.getByTestId('dock-gallery')).toHaveCount(0);
     } finally {
       await hostContext.close();
       await guestContext.close();

@@ -1,5 +1,5 @@
 import { RefreshCw } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import type { MemoryRecord } from '@keepsake/shared';
 import { formatMemoryAltText } from '../accessibility/hooks';
 import { getDataClient } from '../backend/runtime';
@@ -10,20 +10,27 @@ interface AuthenticatedImageProps {
   variant: 'display' | 'thumb';
   token: string | null;
   className?: string;
+  style?: CSSProperties;
   altOverride?: string;
+  onNaturalDimensions?: (width: number, height: number) => void;
+  onLoadStatusChange?: (status: 'loading' | 'ready' | 'error') => void;
 }
 
 /**
  * Renders an authenticated event photo OR an isolated bundled public sample photo.
  * For `variant="display"`, shows the fast 512px thumbnail immediately while the full-res
- * display asset finishes loading, and offers a clear inline Retry if the full asset fails.
+ * display asset loads, reports exact decoded naturalWidth/naturalHeight for zero-letterbox
+ * paper matting, and offers a clear inline Retry if the image fails.
  */
 export function AuthenticatedImage({
   memory,
   variant,
   token,
   className,
+  style,
   altOverride,
+  onNaturalDimensions,
+  onLoadStatusChange,
 }: AuthenticatedImageProps) {
   const [src, setSrc] = useState<string | null>(null);
   const [thumbFallbackSrc, setThumbFallbackSrc] = useState<string | null>(null);
@@ -37,6 +44,7 @@ export function AuthenticatedImage({
     setFailed(false);
     setSrc(null);
     setThumbFallbackSrc(null);
+    onLoadStatusChange?.('loading');
 
     if (isSample) {
       const thumbUrl = resolvePublicAssetUrl(memory.thumbPath);
@@ -54,6 +62,7 @@ export function AuthenticatedImage({
 
     if (!token) {
       setFailed(true);
+      onLoadStatusChange?.('error');
       return () => {
         active = false;
       };
@@ -61,7 +70,6 @@ export function AuthenticatedImage({
 
     const client = getDataClient();
 
-    // Pre-populate thumbnail quickly while full-resolution display image streams in
     if (variant === 'display') {
       client
         .resolveMediaUrl(memory, 'thumb', token)
@@ -77,12 +85,16 @@ export function AuthenticatedImage({
         if (active) setSrc(url);
       })
       .catch(() => {
-        if (active) setFailed(true);
+        if (active) {
+          setFailed(true);
+          onLoadStatusChange?.('error');
+        }
       });
 
     return () => {
       active = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     memory.id,
     memory.thumbPath,
@@ -93,12 +105,13 @@ export function AuthenticatedImage({
     attempt,
   ]);
 
-  const alt = altOverride ?? formatMemoryAltText(memory);
+  const alt = altOverride ?? (isSample ? memory.imageAlt : formatMemoryAltText(memory));
 
   if (failed) {
     return (
       <div
         className={`auth-image-fallback ${className ?? ''}`}
+        style={style}
         role="img"
         aria-label={alt}
       >
@@ -117,7 +130,7 @@ export function AuthenticatedImage({
           </span>
           <button
             type="button"
-            className="ghost-pill-btn"
+            className="paper-link-btn"
             onClick={(e) => {
               e.stopPropagation();
               setAttempt((n) => n + 1);
@@ -137,6 +150,7 @@ export function AuthenticatedImage({
     return (
       <div
         className={`auth-image-skeleton ${className ?? ''}`}
+        style={style}
         aria-hidden="true"
       />
     );
@@ -147,10 +161,25 @@ export function AuthenticatedImage({
       src={activeSrc}
       alt={alt}
       className={`${className ?? ''} ${!src && thumbFallbackSrc ? 'is-upgrading' : ''}`}
+      style={style}
+      width={memory.width}
+      height={memory.height}
       loading={variant === 'thumb' ? 'lazy' : 'eager'}
       decoding="async"
+      onLoad={(e) => {
+        const img = e.currentTarget;
+        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+          onNaturalDimensions?.(img.naturalWidth, img.naturalHeight);
+        }
+        if (src) {
+          onLoadStatusChange?.('ready');
+        }
+      }}
       onError={() => {
-        if (src) setFailed(true);
+        if (src) {
+          setFailed(true);
+          onLoadStatusChange?.('error');
+        }
       }}
     />
   );

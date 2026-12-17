@@ -1,44 +1,50 @@
-import {
-  Environment,
-  Lightformer,
-  PerformanceMonitor,
-} from '@react-three/drei';
+import { Environment, Lightformer, PerformanceMonitor } from '@react-three/drei';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import * as THREE from 'three';
-import type { MemoryRecord } from '@keepsake/shared';
+import type { DemoPropAnchorId } from '../demo/sampleMemories';
 import type { ExperienceState } from '../states/machine';
 import {
   getDprCapForQuality,
   type ThemeConfig,
   type VisualQuality,
 } from '../themes/registry';
-import { CameraDirector, type RotateCommand } from './CameraDirector';
-import { MemoryOrbit } from './MemoryOrbit';
+import {
+  CameraDirector,
+  type GlobeTurnCommand,
+  type OriginProjector,
+} from './CameraDirector';
+import { DEFAULT_GLOBE_YAW } from './framing';
 import { MiniatureScene } from './MiniatureScene';
+import type { AnchorRegistry, PropHitResult } from './propDiscovery';
 import { SnowGlobe } from './SnowGlobe';
-import { AmbientSnowParticles, InteriorSnowParticles } from './SnowParticles';
+import { InteriorSnowParticles } from './SnowParticles';
 
 interface GlobeCanvasProps {
   year: number;
   theme: ThemeConfig;
   quality: VisualQuality;
   experienceState: ExperienceState;
-  memories: MemoryRecord[];
-  activeToken: string | null;
-  selectedMemoryId: string | null;
-  arrivingMemoryId: string | null;
-  shufflingMemoryId: string | null;
-  shakeStartTime: number | null;
+  isPublicSampleDemo: boolean;
+  eligibleDemoMemoryIds: readonly string[];
+  /** Number of progressive front eave lights illuminated (0..8; 3 steady in demo). */
+  litEaveCount: number;
   shakePulse: number;
   arrivalPulse: number;
+  plaqueGlintPulse: number;
+  /** Currently cued demo prop during Shake (380-680ms) or direct tap (0-180ms). */
+  activeCueProp: DemoPropAnchorId | null;
+  /** True during the one-time 400ms idle gift ribbon glint on fresh demo visit. */
+  idleGiftGlintActive: boolean;
   reducedMotion: boolean;
-  /** Pauses continuous rendering & drag behind open dialogs/modals or hidden tabs. */
+  /** Freezes continuous rendering & input while any overlay/dialog obscures the globe. */
   paused: boolean;
-  rotateCommand: RotateCommand | null;
+  turnCommand: GlobeTurnCommand | null;
   ready: boolean;
-  onSelectMemory: (memoryId: string) => void;
-  onUserRotated: () => void;
+  originProjectorRef: React.MutableRefObject<OriginProjector | null>;
+  onDirectPropSelect: (hit: PropHitResult) => void;
+  onTurnedAwayChange: (turnedAway: boolean) => void;
+  onUserInteracted: () => void;
   onDegradeQuality: () => void;
   onWebGLFailure: () => void;
   onWebGLRestored?: () => void;
@@ -81,28 +87,33 @@ function SceneContents({
   theme,
   quality,
   experienceState,
-  memories,
-  activeToken,
-  selectedMemoryId,
-  arrivingMemoryId,
-  shufflingMemoryId,
-  shakeStartTime,
+  isPublicSampleDemo,
+  eligibleDemoMemoryIds,
+  litEaveCount,
   shakePulse,
   arrivalPulse,
+  plaqueGlintPulse,
+  activeCueProp,
+  idleGiftGlintActive,
   reducedMotion,
   paused,
-  rotateCommand,
-  onSelectMemory,
-  onUserRotated,
+  turnCommand,
+  originProjectorRef,
+  onDirectPropSelect,
+  onTurnedAwayChange,
+  onUserInteracted,
   onDegradeQuality,
   onFirstFrame,
   onDragStateChange,
+  onPointerOverPropChange,
 }: Omit<GlobeCanvasProps, 'onWebGLFailure' | 'onWebGLRestored' | 'ready'> & {
   onDragStateChange: (dragging: boolean) => void;
+  onPointerOverPropChange: (overProp: boolean) => void;
 }) {
-  const glassFadeProgress = useRef(0);
-  const shareProgress = useRef(0);
-  const isDraggingRef = useRef(false);
+  const anchorRegistryRef = useRef<AnchorRegistry>({ objects: {}, occluders: [] });
+  const cameraYawRef = useRef(DEFAULT_GLOBE_YAW);
+  const [hoveredProp, setHoveredProp] = useState<DemoPropAnchorId | null>(null);
+  const [settlePulse, setSettlePulse] = useState(0);
 
   return (
     <>
@@ -113,102 +124,88 @@ function SceneContents({
         onDecline={() => onDegradeQuality()}
       />
 
-      {/* Blue Hour lighting: cool winter window key from upper-left + local warm amber hearth inside cabin */}
-      <ambientLight intensity={theme.lighting.ambientIntensity} color="#C8DDF2" />
+      {/* Warm Winter Daylight lighting: broad soft key upper-left + cool sage room fill */}
+      <ambientLight intensity={theme.lighting.ambientIntensity} color="#F6EFE2" />
       <directionalLight
-        position={[-3.8, 5.2, 3.8]}
+        position={[-4.2, 5.4, 3.6]}
         intensity={theme.lighting.keyIntensity}
         color={theme.lighting.keyColor}
         castShadow={quality !== 'low'}
         shadow-mapSize-width={quality === 'high' ? 1024 : 512}
         shadow-mapSize-height={quality === 'high' ? 1024 : 512}
-        shadow-bias={-0.0004}
+        shadow-bias={-0.0005}
       />
+      {/* Cool pale sage fill from opposite right side separating clear glass & snow planes */}
       <directionalLight
-        position={[3.4, 1.4, 3.8]}
-        intensity={theme.lighting.fillIntensity + 0.32}
-        color="#F0CFA0"
+        position={[3.8, 1.6, 2.8]}
+        intensity={theme.lighting.fillIntensity}
+        color={theme.lighting.fillColor}
       />
-      <hemisphereLight args={['#9BC0E2', '#3D261A', 0.56]} />
+      <hemisphereLight args={['#FFF7EA', '#8C7A68', 0.52]} />
 
-      {/* Self-contained procedural Blue Hour reflections (single upper-left window + soft warm room bounce) */}
+      {/* Warm studio daylight IBL environment for wood roll, brushed brass, and crystal glass */}
       {quality !== 'low' && (
         <Environment
           resolution={quality === 'high' ? 64 : 32}
-          environmentIntensity={quality === 'high' ? 0.56 : 0.42}
+          environmentIntensity={quality === 'high' ? 0.58 : 0.44}
         >
+          {/* Large diffused upper-left winter window */}
           <Lightformer
             form="rect"
-            intensity={2.6}
-            color="#C9E0F7"
-            scale={[5.5, 7, 1]}
-            position={[-4.5, 4.2, 3.5]}
-            target={[0, 0.55, 0]}
+            intensity={2.8}
+            color="#FFF8EC"
+            scale={[6, 7.5, 1]}
+            position={[-4.6, 4.4, 3.6]}
+            target={[0, 0.5, 0]}
           />
+          {/* Soft sage studio bounce on far right */}
           <Lightformer
             form="rect"
-            intensity={0.9}
-            color="#F2B66A"
-            scale={[4, 3, 1]}
-            position={[4.2, -0.6, 3.2]}
+            intensity={1.15}
+            color="#C7D6D1"
+            scale={[5, 5, 1]}
+            position={[4.8, 0.4, 2.4]}
             target={[0, 0.4, 0]}
           />
+          {/* Honey maple tabletop upward bounce illuminating lower wood bevel & brass */}
           <Lightformer
             form="rect"
-            intensity={0.7}
-            color="#31495D"
-            scale={[10, 5, 1]}
-            position={[0, 4.5, -5]}
-            target={[0, 0, 0]}
+            intensity={1.05}
+            color="#F0DEC2"
+            scale={[8, 6, 1]}
+            position={[0, -3.5, 2.5]}
+            target={[0, -0.8, 0]}
           />
         </Environment>
       )}
 
-      {/* Distinct slower snowfall drifting outside the winter window behind the globe */}
-      <AmbientSnowParticles
-        theme={theme}
-        quality={quality}
-        reducedMotion={reducedMotion}
-      />
-
-      {/* Centerpiece Blue Hour snow globe collectible anchored on walnut sill */}
+      {/* Centerpiece Warm Daylight snow globe collectible (ZERO idle floating Polaroids!) */}
       <SnowGlobe
         year={year}
         theme={theme}
         quality={quality}
         shakePulse={shakePulse}
+        plaqueGlintPulse={plaqueGlintPulse}
         reducedMotion={reducedMotion}
-        glassFadeProgress={glassFadeProgress}
-        shareProgress={shareProgress}
       >
         <MiniatureScene
           theme={theme}
           quality={quality}
-          collapseProgress={glassFadeProgress}
+          litEaveCount={litEaveCount}
           arrivalPulse={arrivalPulse}
           shakePulse={shakePulse}
+          cameraYawRef={cameraYawRef}
+          hoveredProp={hoveredProp}
+          activeCueProp={activeCueProp}
+          idleGiftGlintActive={idleGiftGlintActive}
+          anchorRegistryRef={anchorRegistryRef}
           reducedMotion={reducedMotion}
-        />
-        <MemoryOrbit
-          memories={memories}
-          token={activeToken}
-          theme={theme}
-          quality={quality}
-          selectedMemoryId={selectedMemoryId}
-          arrivingMemoryId={arrivingMemoryId}
-          shufflingMemoryId={shufflingMemoryId}
-          shakeStartTime={shakeStartTime}
-          isShuffling={experienceState === 'shuffling'}
-          isDraggingRef={isDraggingRef}
-          constellationProgress={glassFadeProgress}
-          reducedMotion={reducedMotion}
-          onSelectMemory={onSelectMemory}
         />
         <InteriorSnowParticles
           theme={theme}
           quality={quality}
           shakePulse={shakePulse}
-          fadeProgress={glassFadeProgress}
+          settlePulse={settlePulse}
           reducedMotion={reducedMotion}
         />
       </SnowGlobe>
@@ -217,12 +214,19 @@ function SceneContents({
         experienceState={experienceState}
         reducedMotion={reducedMotion}
         controlsPaused={paused}
-        rotateCommand={rotateCommand}
-        isDraggingRef={isDraggingRef}
+        turnCommand={turnCommand}
+        isPublicSampleDemo={isPublicSampleDemo}
+        eligibleDemoMemoryIds={eligibleDemoMemoryIds}
+        anchorRegistryRef={anchorRegistryRef}
+        cameraYawRef={cameraYawRef}
+        originProjectorRef={originProjectorRef}
         onDragStateChange={onDragStateChange}
-        onUserRotated={onUserRotated}
-        glassFadeProgress={glassFadeProgress}
-        shareProgress={shareProgress}
+        onPointerOverPropChange={onPointerOverPropChange}
+        onHoverPropChange={setHoveredProp}
+        onDirectPropSelect={onDirectPropSelect}
+        onTurnedAwayChange={onTurnedAwayChange}
+        onUserInteracted={onUserInteracted}
+        onBriskRelease={() => setSettlePulse((n) => n + 1)}
       />
     </>
   );
@@ -231,6 +235,7 @@ function SceneContents({
 export default function GlobeCanvas(props: GlobeCanvasProps) {
   const maxDpr = getDprCapForQuality(props.quality);
   const [dragging, setDragging] = useState(false);
+  const [overProp, setOverProp] = useState(false);
   const [tabHidden, setTabHidden] = useState(
     () => typeof document !== 'undefined' && document.visibilityState === 'hidden'
   );
@@ -241,25 +246,30 @@ export default function GlobeCanvas(props: GlobeCanvasProps) {
     return () => document.removeEventListener('visibilitychange', onVis);
   }, []);
 
-  // Suspend continuous R3F loop when tab is hidden, behind modals, or in reduced-motion idle
   const isAnimatingAction =
     props.experienceState === 'shuffling' ||
     props.experienceState === 'memory-arrival' ||
-    props.experienceState === 'gallery-transition' ||
-    props.experienceState === 'share-transition' ||
-    props.experienceState === 'archive-transition';
+    props.activeCueProp !== null ||
+    props.idleGiftGlintActive;
 
   const demandOnly =
     tabHidden ||
     props.paused ||
     (props.reducedMotion && !isAnimatingAction && !dragging);
 
+  const stageClass = useMemo(() => {
+    const parts = ['globe-stage'];
+    parts.push(props.ready ? 'is-ready' : 'is-loading');
+    if (props.reducedMotion) parts.push('is-reduced');
+    if (dragging) parts.push('is-dragging');
+    else if (overProp) parts.push('is-over-prop');
+    return parts.join(' ');
+  }, [props.ready, props.reducedMotion, dragging, overProp]);
+
   return (
     <WebGLErrorBoundary onError={props.onWebGLFailure}>
       <div
-        className={`globe-stage ${props.ready ? 'is-ready' : 'is-loading'} ${
-          props.reducedMotion ? 'is-reduced' : ''
-        } ${dragging ? 'is-dragging' : ''}`}
+        className={stageClass}
         aria-hidden="true"
         data-testid="webgl-globe-stage"
       >
@@ -267,13 +277,13 @@ export default function GlobeCanvas(props: GlobeCanvasProps) {
           frameloop={demandOnly ? 'demand' : 'always'}
           shadows={props.quality !== 'low'}
           dpr={[1, maxDpr]}
-          camera={{ position: [2.5, 1.55, 6.8], fov: 34, near: 0.1, far: 45 }}
+          camera={{ position: [0, 1.35, 8.6], fov: 32, near: 0.1, far: 45 }}
           gl={{
             antialias: props.quality !== 'low',
             alpha: true,
             powerPreference: 'high-performance',
             toneMapping: THREE.ACESFilmicToneMapping,
-            toneMappingExposure: 1.08,
+            toneMappingExposure: 1.04,
           }}
           onCreated={({ gl }) => {
             gl.domElement.addEventListener('webglcontextlost', (e) => {
@@ -285,7 +295,11 @@ export default function GlobeCanvas(props: GlobeCanvasProps) {
             });
           }}
         >
-          <SceneContents {...props} onDragStateChange={setDragging} />
+          <SceneContents
+            {...props}
+            onDragStateChange={setDragging}
+            onPointerOverPropChange={setOverProp}
+          />
         </Canvas>
       </div>
     </WebGLErrorBoundary>

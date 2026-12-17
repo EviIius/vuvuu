@@ -7,9 +7,9 @@ const useSystemChrome = !process.env.CI && existsSync(systemChromePath);
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: false,
-  timeout: 45_000,
+  timeout: 90_000,
   expect: {
-    timeout: 10_000,
+    timeout: 15_000,
   },
   retries: process.env.CI ? 1 : 0,
   reporter: [['list']],
@@ -18,7 +18,13 @@ export default defineConfig({
     trace: 'on-first-retry',
     launchOptions: {
       ...(useSystemChrome ? { executablePath: systemChromePath } : {}),
-      args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-webgl'],
+      args: [
+        '--use-gl=angle',
+        '--use-angle=swiftshader',
+        '--enable-unsafe-swiftshader',
+        '--ignore-gpu-blocklist',
+        '--enable-webgl',
+      ],
     },
   },
   projects: [

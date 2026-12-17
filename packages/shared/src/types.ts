@@ -13,6 +13,9 @@ export interface EventRecord {
   year: number;
   title: string;
   themeId: ThemeId;
+  giftRecipient: string | null;
+  giftMessage: string | null;
+  giftSignature: string | null;
   uploadsOpen: boolean;
   memoryCount: number;
   memoryCap: number;
@@ -26,6 +29,7 @@ export interface MemoryRecord {
   eventPublicId: string;
   contributorAlias: string | null;
   caption: string | null;
+  note: string | null;
   width: number;
   height: number;
   mimeType: AllowedImageMimeType;
@@ -42,6 +46,9 @@ export interface CreateEventRequest {
   year: number;
   themeId?: ThemeId;
   familyDisplayName?: string;
+  giftRecipient?: string | null;
+  giftMessage?: string | null;
+  giftSignature?: string | null;
   /** Optional: attach this new year to an existing family archive using an admin capability. */
   existingFamilyPublicId?: string;
   existingFamilyAdminToken?: string;
@@ -64,6 +71,7 @@ export interface CreateEventResponse {
 export interface InitMemoryRequest {
   contributorAlias?: string | null;
   caption?: string | null;
+  note?: string | null;
   width: number;
   height: number;
   mimeType: AllowedImageMimeType;
@@ -85,10 +93,16 @@ export interface CompleteMemoryResponse {
 export interface PatchEventRequest {
   title?: string;
   uploadsOpen?: boolean;
+  giftRecipient?: string | null;
+  giftMessage?: string | null;
+  giftSignature?: string | null;
 }
 
 export interface PatchMemoryRequest {
-  hidden: boolean;
+  hidden?: boolean;
+  note?: string | null;
+  /** Optional optimistic concurrency check when editing a note. */
+  expectedNote?: string | null;
 }
 
 export interface ArchiveEventEntry {
@@ -113,6 +127,7 @@ export interface PortableKeepsakeMemory {
   id: string;
   contributorAlias: string | null;
   caption: string | null;
+  note?: string | null;
   width: number;
   height: number;
   mimeType: AllowedImageMimeType;
@@ -134,6 +149,9 @@ export interface PortableKeepsakePackage {
     year: number;
     title: string;
     themeId: ThemeId;
+    giftRecipient?: string | null;
+    giftMessage?: string | null;
+    giftSignature?: string | null;
     uploadsOpen: boolean;
     createdAt: string;
   };

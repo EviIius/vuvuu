@@ -13,6 +13,10 @@ const D1_MEDIA_MIGRATION = readFileSync(
   resolve(__dirname, '../migrations/0002_d1_media_fallback.sql'),
   'utf8'
 );
+const DEDICATION_NOTES_MIGRATION = readFileSync(
+  resolve(__dirname, '../migrations/0003_dedication_and_notes.sql'),
+  'utf8'
+);
 
 class SqliteD1Statement {
   private readonly db: DatabaseSync;
@@ -108,6 +112,7 @@ export function createTestEnv(overrides: Partial<Env> = {}): {
   sqlite.exec('PRAGMA foreign_keys = ON;');
   sqlite.exec(INITIAL_MIGRATION);
   sqlite.exec(D1_MEDIA_MIGRATION);
+  sqlite.exec(DEDICATION_NOTES_MIGRATION);
 
   const dbAdapter = {
     prepare(sql: string) {

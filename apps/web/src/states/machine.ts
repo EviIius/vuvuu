@@ -11,6 +11,7 @@ export type ExperienceState =
   | 'memory-reveal'
   | 'gallery-transition'
   | 'gallery'
+  | 'slideshow'
   | 'share-transition'
   | 'share'
   | 'archive-transition'
@@ -24,15 +25,18 @@ const ALLOWED_TRANSITIONS: Record<ExperienceState, readonly ExperienceState[]> =
     'shuffling',
     'memory-reveal',
     'gallery-transition',
+    'gallery',
     'share-transition',
+    'share',
     'archive-transition',
+    'archive',
     'error',
     'boot',
   ],
-  'upload-select': ['globe-idle', 'upload-processing', 'error'],
+  'upload-select': ['globe-idle', 'upload-processing', 'gallery', 'error'],
   'upload-processing': ['uploading', 'upload-select', 'globe-idle', 'error'],
-  uploading: ['memory-arrival', 'upload-select', 'globe-idle', 'error'],
-  'memory-arrival': ['globe-idle', 'memory-reveal'],
+  uploading: ['memory-arrival', 'upload-select', 'globe-idle', 'gallery', 'error'],
+  'memory-arrival': ['globe-idle', 'memory-reveal', 'gallery'],
   shuffling: ['memory-reveal', 'globe-idle'],
   'memory-reveal': ['globe-idle', 'gallery', 'shuffling'],
   'gallery-transition': ['gallery', 'globe-idle'],
@@ -40,12 +44,16 @@ const ALLOWED_TRANSITIONS: Record<ExperienceState, readonly ExperienceState[]> =
     'gallery-transition',
     'globe-idle',
     'memory-reveal',
+    'slideshow',
     'upload-select',
     'share-transition',
+    'share',
     'archive-transition',
+    'archive',
   ],
+  slideshow: ['gallery', 'globe-idle'],
   'share-transition': ['share', 'globe-idle'],
-  share: ['share-transition', 'globe-idle', 'gallery-transition'],
+  share: ['share-transition', 'globe-idle', 'gallery-transition', 'gallery'],
   'archive-transition': ['archive', 'globe-idle'],
   archive: ['archive-transition', 'globe-idle', 'boot', 'error'],
   error: ['boot', 'globe-idle', 'archive'],

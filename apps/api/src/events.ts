@@ -45,6 +45,9 @@ export function formatEventRecord(
     year: event.year,
     title: event.title,
     themeId: event.theme_id,
+    giftRecipient: event.gift_recipient ?? null,
+    giftMessage: event.gift_message ?? null,
+    giftSignature: event.gift_signature ?? null,
     uploadsOpen: event.uploads_open === 1,
     memoryCount,
     memoryCap: event.memory_cap,
@@ -193,12 +196,17 @@ export async function handleCreateEvent(
     sha256Hex(adminToken),
   ]);
 
+  const giftRecipient = data.giftRecipient ?? null;
+  const giftMessage = data.giftMessage ?? null;
+  const giftSignature = data.giftSignature ?? null;
+
   await env.DB.prepare(
     `INSERT INTO events (
       id, family_id, public_id, year, title, theme_id,
+      gift_recipient, gift_message, gift_signature,
       view_token_hash, contribute_token_hash, admin_token_hash,
       uploads_open, memory_cap, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
   )
     .bind(
       eventId,
@@ -207,6 +215,9 @@ export async function handleCreateEvent(
       data.year,
       data.title,
       data.themeId,
+      giftRecipient,
+      giftMessage,
+      giftSignature,
       viewTokenHash,
       contributeTokenHash,
       adminTokenHash,
@@ -222,6 +233,9 @@ export async function handleCreateEvent(
     year: data.year,
     title: data.title,
     theme_id: data.themeId,
+    gift_recipient: giftRecipient,
+    gift_message: giftMessage,
+    gift_signature: giftSignature,
     view_token_hash: viewTokenHash,
     contribute_token_hash: contributeTokenHash,
     admin_token_hash: adminTokenHash,
@@ -308,11 +322,34 @@ export async function handlePatchEvent(
       : parsed.data.uploadsOpen === true
         ? null
         : event.closed_at;
+  const nextGiftRecipient =
+    parsed.data.giftRecipient !== undefined
+      ? parsed.data.giftRecipient
+      : (event.gift_recipient ?? null);
+  const nextGiftMessage =
+    parsed.data.giftMessage !== undefined
+      ? parsed.data.giftMessage
+      : (event.gift_message ?? null);
+  const nextGiftSignature =
+    parsed.data.giftSignature !== undefined
+      ? parsed.data.giftSignature
+      : (event.gift_signature ?? null);
 
   await env.DB.prepare(
-    'UPDATE events SET title = ?, uploads_open = ?, closed_at = ? WHERE id = ?'
+    `UPDATE events
+     SET title = ?, uploads_open = ?, closed_at = ?,
+         gift_recipient = ?, gift_message = ?, gift_signature = ?
+     WHERE id = ?`
   )
-    .bind(nextTitle, nextUploadsOpen, nextClosedAt, event.id)
+    .bind(
+      nextTitle,
+      nextUploadsOpen,
+      nextClosedAt,
+      nextGiftRecipient,
+      nextGiftMessage,
+      nextGiftSignature,
+      event.id
+    )
     .run();
 
   const updated: EventRow = {
@@ -320,6 +357,9 @@ export async function handlePatchEvent(
     title: nextTitle,
     uploads_open: nextUploadsOpen,
     closed_at: nextClosedAt,
+    gift_recipient: nextGiftRecipient,
+    gift_message: nextGiftMessage,
+    gift_signature: nextGiftSignature,
   };
 
   const memoryCount = await countActiveMemories(env.DB, event.id, true);

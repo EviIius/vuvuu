@@ -36,6 +36,7 @@ const makeMemory = (
   eventPublicId: 'evt_test1234',
   contributorAlias: null,
   caption: null,
+  note: null,
   width: 1200,
   height: 900,
   mimeType: 'image/webp',
@@ -51,8 +52,9 @@ describe('experience state machine', () => {
   it('allows valid choreography transitions and blocks conflicting ones', () => {
     expect(canTransition('globe-idle', 'shuffling')).toBe(true);
     expect(canTransition('shuffling', 'memory-reveal')).toBe(true);
-    expect(canTransition('globe-idle', 'gallery-transition')).toBe(true);
-    expect(canTransition('gallery-transition', 'gallery')).toBe(true);
+    expect(canTransition('globe-idle', 'gallery')).toBe(true);
+    expect(canTransition('gallery', 'slideshow')).toBe(true);
+    expect(canTransition('slideshow', 'gallery')).toBe(true);
 
     expect(canTransition('uploading', 'shuffling')).toBe(false);
     expect(canTransition('gallery-transition', 'upload-select')).toBe(false);
@@ -121,7 +123,6 @@ describe('drawFromShuffleBag', () => {
       bag = res.nextBag;
     }
 
-    // First 4 draws cover all 4 distinct items exactly once
     expect(new Set(seenFirstRound).size).toBe(4);
   });
 
@@ -138,20 +139,26 @@ describe('drawFromShuffleBag', () => {
 });
 
 describe('responsive camera framing & pointer gesture math', () => {
-  it('fits the full snow globe without horizontal or vertical clipping across desktop, phone, and short viewports', () => {
+  it('fits the complete snow globe and walnut foot with ~1.16D ratio and bottom shadow room across all 6 calibration viewports', () => {
     const cases: Array<[number, number]> = [
-      [1280, 510], // 1280x720 desktop hero frame
-      [1440, 570], // 1440x900 desktop hero frame
-      [390, 390], // 390x844 phone hero frame
-      [320, 255], // 320x568 small phone hero frame
-      [844, 240], // phone landscape
+      [640, 680], // 1440x900 stage
+      [560, 560], // 1280x720 stage
+      [560, 586], // 768x1024 stage
+      [360, 410], // 390x844 stage
+      [292, 286], // 320x568 stage
+      [320, 284], // 844x390 landscape stage
     ];
 
     for (const [w, h] of cases) {
       const fit = computeGlobeCameraFit(w, h);
+      expect(fit.defaultYaw).toBe(0);
       expect(fit.distance).toBeGreaterThan(4.5);
+      expect(fit.heightToDiameterRatio).toBeGreaterThan(1.13);
+      expect(fit.heightToDiameterRatio).toBeLessThan(1.19);
+      // Guaranteed bottom shadow clearance below lowest solid walnut foot curve
+      expect(h - fit.footBottomPx).toBeGreaterThanOrEqual(20);
+      expect(fit.glassTopPx).toBeGreaterThanOrEqual(7);
       expect(fit.projectedWidthFraction).toBeLessThanOrEqual(0.95);
-      expect(fit.projectedHeightFraction).toBeLessThanOrEqual(0.96);
     }
   });
 
