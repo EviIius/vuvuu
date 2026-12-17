@@ -1,4 +1,4 @@
-import { Archive, PauseCircle, Plus, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { Archive, ChevronRight, X } from 'lucide-react';
 import { useFocusTrap } from '../accessibility/hooks';
 import { useKeepsakeStore } from '../states/store';
 import type { VisualQuality } from '../themes/registry';
@@ -8,13 +8,21 @@ interface InfoModalProps {
   effectiveReducedMotion: boolean;
 }
 
+/**
+ * About Keepsake & preferences dialog (Section 10 & 13.1):
+ * - Warm paper surface with thin dividers (no nested borders).
+ * - Public demo instructions include direct prop discovery hint.
+ * - Native radio group for Visual detail (Low / Medium / High).
+ * - Positively worded Ambient motion switch (On / Off) mapped cleanly to userReducedMotion.
+ * - Omits redundant Create button when already open above the public home screen.
+ */
 export function InfoModal({
   systemReducedMotion,
   effectiveReducedMotion,
 }: InfoModalProps) {
   const open = useKeepsakeStore((s) => s.infoModalOpen);
-  const runtimeMode = useKeepsakeStore((s) => s.runtimeMode);
   const isPublicSampleDemo = useKeepsakeStore((s) => s.isPublicSampleDemo);
+  const event = useKeepsakeStore((s) => s.event);
   const quality = useKeepsakeStore((s) => s.quality);
   const userReducedMotion = useKeepsakeStore((s) => s.userReducedMotion);
   const archiveContext = useKeepsakeStore((s) => s.archiveContext);
@@ -28,9 +36,12 @@ export function InfoModal({
 
   if (!open) return null;
 
+  const ambientMotionOn = !effectiveReducedMotion;
+  const yearDisplay = event?.year ?? 2026;
+
   return (
     <div
-      className="sheet-backdrop sheet-backdrop-mobile-bottom"
+      className="paper-backdrop"
       role="presentation"
       onClick={(e) => {
         if (e.target === e.currentTarget) setInfoModalOpen(false);
@@ -38,144 +49,149 @@ export function InfoModal({
     >
       <div
         ref={trapRef}
-        className="frosted-dialog info-dialog"
+        className="paper-dialog info-paper-dialog"
         role="dialog"
         aria-modal="true"
         aria-labelledby="keepsake-info-title"
         data-testid="info-modal"
         tabIndex={-1}
       >
-        <div className="sheet-drag-handle" aria-hidden="true" />
-
-        <div className="dialog-header">
-          <div>
-            <h2 id="keepsake-info-title" className="dialog-title">
-              About Keepsake
-            </h2>
-            <p className="dialog-subtitle">
-              {isPublicSampleDemo
-                ? 'Public Demo · bundled winter examples'
-                : runtimeMode === 'demo'
-                  ? 'Local Demo Mode · stored privately on this device'
-                  : 'Shared Keepsake · private invite links'}
-            </p>
-          </div>
+        <div className="paper-dialog-header">
+          <h2 id="keepsake-info-title" className="paper-dialog-title">
+            About Keepsake
+          </h2>
           <button
             type="button"
-            className="icon-btn"
+            className="paper-icon-btn"
             onClick={() => setInfoModalOpen(false)}
             aria-label="Close about Keepsake"
           >
-            <X size={18} />
+            <X size={18} aria-hidden="true" />
           </button>
         </div>
 
-        <div className="info-body">
-          <p className="info-copy">
-            Keepsake is an annual digital holiday snow globe for gathering your
-            favorite photos. Drag or use the turn buttons to explore the alpine
-            cabin, open any floating memory, or press Shake to stir the snow and
-            reveal one photo.
+        <div className="info-paper-body">
+          <p className="info-paper-copy">
+            Keepsake gathers a year’s favorite photos inside one quiet holiday snow
+            globe. Drag or use the arrows to look around all four sides, or open the
+            album to browse every print.
+          </p>
+          <p className="info-paper-copy">
+            {isPublicSampleDemo
+              ? 'Tap the present, window, lantern or ornament to find a photo. Shake for a surprise.'
+              : 'Press Shake to stir the snow and reveal a memory, or browse every shared photo in the album.'}
           </p>
 
-          <div className="privacy-notice">
-            <ShieldCheck size={16} aria-hidden="true" />
-            <span>
-              No accounts, ads, AI face recognition, or public listings. Photos
-              are compressed on your device and camera EXIF location metadata is
-              stripped before saving.
-            </span>
-          </div>
+          <details className="privacy-disclosure">
+            <summary className="privacy-disclosure-summary">
+              <ChevronRight size={15} className="disclosure-chevron" aria-hidden="true" />
+              <span>How photos are handled</span>
+            </summary>
+            <p className="privacy-disclosure-body">
+              No accounts, ads, AI face recognition, or public listings. Photos are
+              resized on your device and camera EXIF location metadata is stripped
+              before saving. Only people with your private link can view this globe.
+            </p>
+          </details>
 
-          <div className="setting-card">
-            <div className="quality-row">
-              <div>
-                <span className="field-label">3D Visual Detail</span>
-                <p className="setting-desc">
-                  Adjusts render sharpness, reflections, and snowfall density.
-                </p>
-              </div>
-              <div
-                className="share-mode-tabs"
-                role="group"
-                aria-label="Visual quality tier"
-              >
-                {(['low', 'medium', 'high'] as VisualQuality[]).map((tier) => (
-                  <button
-                    key={tier}
-                    type="button"
-                    aria-pressed={quality === tier}
-                    className={`share-tab ${quality === tier ? 'is-active' : ''}`}
-                    onClick={() => setQuality(tier)}
-                    data-testid={`quality-tier-${tier}`}
-                  >
-                    {tier[0]!.toUpperCase() + tier.slice(1)}
-                  </button>
-                ))}
-              </div>
+          <hr className="paper-divider" />
+
+          {/* Native radio group for Visual detail (Low / Medium / High) */}
+          <fieldset className="setting-fieldset">
+            <div className="setting-row-head">
+              <legend className="field-label">Visual detail</legend>
+              <p className="setting-helper">
+                Adjusts render sharpness, reflections, and falling snow.
+              </p>
             </div>
-          </div>
-
-          <div className="setting-card">
-            <div className="quality-row">
-              <div>
-                <span className="field-label">Pause ambient motion</span>
-                <p className="setting-desc">
-                  {systemReducedMotion
-                    ? 'Your system reduced-motion setting is active. Snow, smoke, and rocking stay paused.'
-                    : 'Pauses falling snow, chimney smoke, and globe rocking while keeping manual turns and direct photo reveals. Music is controlled separately.'}
-                </p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={userReducedMotion || systemReducedMotion}
-                disabled={systemReducedMotion}
-                className={`motion-switch-btn ${
-                  userReducedMotion || systemReducedMotion ? 'is-on' : ''
-                }`}
-                onClick={() => setUserReducedMotion(!userReducedMotion)}
-                data-testid="reduced-motion-toggle"
-              >
-                <PauseCircle size={15} aria-hidden="true" />
-                <span>
-                  {userReducedMotion || systemReducedMotion ? 'Paused' : 'Active'}
-                </span>
-              </button>
+            <div className="radio-segment-group">
+              {(['low', 'medium', 'high'] as VisualQuality[]).map((tier) => (
+                <label
+                  key={tier}
+                  className={`radio-segment-option ${quality === tier ? 'is-selected' : ''}`}
+                  data-testid={`quality-tier-${tier}`}
+                >
+                  <input
+                    type="radio"
+                    name="keepsake-visual-detail"
+                    value={tier}
+                    checked={quality === tier}
+                    onChange={() => setQuality(tier)}
+                    className="sr-only"
+                  />
+                  <span>{tier[0]!.toUpperCase() + tier.slice(1)}</span>
+                </label>
+              ))}
             </div>
-          </div>
+          </fieldset>
 
-          <div className="info-actions">
-            {archiveContext && (
-              <button
-                type="button"
-                className="secondary-btn"
-                onClick={() => {
-                  setInfoModalOpen(false);
-                  void openArchive(effectiveReducedMotion);
-                }}
-              >
-                <Archive size={15} aria-hidden="true" />
-                <span>Open Year Archive</span>
-              </button>
-            )}
+          <hr className="paper-divider" />
+
+          {/* Positively worded Ambient motion switch: On = active, Off = paused */}
+          <div className="setting-switch-row">
+            <div>
+              <span className="field-label" id="ambient-motion-label">
+                Ambient motion
+              </span>
+              <p className="setting-helper">
+                {systemReducedMotion
+                  ? 'Off because your device’s Reduce Motion setting is turned on. Manual turns and direct photo opens stay available.'
+                  : 'Falling snow, chimney smoke, and gentle globe motion. Music is controlled separately.'}
+              </p>
+            </div>
             <button
               type="button"
-              className="primary-btn"
-              onClick={() => {
-                setInfoModalOpen(false);
-                setCreateModalOpen(true);
-              }}
-              data-testid="info-create-keepsake-button"
+              role="switch"
+              aria-labelledby="ambient-motion-label"
+              aria-checked={ambientMotionOn}
+              disabled={systemReducedMotion}
+              className={`ambient-switch-btn ${ambientMotionOn ? 'is-on' : 'is-off'}`}
+              onClick={() => setUserReducedMotion(!userReducedMotion)}
+              data-testid="reduced-motion-toggle"
             >
-              <Plus size={15} aria-hidden="true" />
-              <span>Create a 2026 Keepsake</span>
+              <span className="ambient-switch-track" aria-hidden="true">
+                <span className="ambient-switch-thumb" />
+              </span>
+              <span className="ambient-switch-state">
+                {ambientMotionOn ? 'On' : 'Off'}
+              </span>
             </button>
           </div>
 
-          <p className="info-footnote">
-            <Sparkles size={12} aria-hidden="true" /> Edition 2026 · Blue Hour ·
-            Snowglobe Shuffle
+          {!isPublicSampleDemo && (
+            <>
+              <hr className="paper-divider" />
+              <div className="info-secondary-links">
+                {archiveContext && (
+                  <button
+                    type="button"
+                    className="paper-ghost-btn"
+                    onClick={() => {
+                      setInfoModalOpen(false);
+                      void openArchive(effectiveReducedMotion);
+                    }}
+                  >
+                    <Archive size={15} aria-hidden="true" />
+                    <span>Open yearly archive</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="paper-underline-btn"
+                  onClick={() => {
+                    setInfoModalOpen(false);
+                    setCreateModalOpen(true);
+                  }}
+                  data-testid="info-create-keepsake-button"
+                >
+                  Create a new globe
+                </button>
+              </div>
+            </>
+          )}
+
+          <p className="info-edition-footnote">
+            Keepsake {yearDisplay} · Snowglobe Shuffle
           </p>
         </div>
       </div>

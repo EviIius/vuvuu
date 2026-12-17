@@ -28,6 +28,9 @@ export interface EventRow {
   year: number;
   title: string;
   theme_id: ThemeId;
+  gift_recipient?: string | null;
+  gift_message?: string | null;
+  gift_signature?: string | null;
   view_token_hash: string;
   contribute_token_hash: string;
   admin_token_hash: string;
@@ -45,6 +48,7 @@ export interface MemoryRow {
   thumb_object_key: string;
   contributor_alias: string | null;
   caption: string | null;
+  note?: string | null;
   width: number;
   height: number;
   mime_type: AllowedImageMimeType;
@@ -63,11 +67,18 @@ export interface MemoryRow {
 export class HttpError extends Error {
   readonly status: number;
   readonly code: string;
+  readonly details?: Record<string, unknown>;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details?: Record<string, unknown>
+  ) {
     super(message);
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 

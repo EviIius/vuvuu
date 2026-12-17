@@ -41,6 +41,7 @@ export function formatMemoryRecord(
     eventPublicId,
     contributorAlias: row.contributor_alias,
     caption: row.caption,
+    note: row.note ?? null,
     width: row.width,
     height: row.height,
     mimeType: row.mime_type,
@@ -187,10 +188,10 @@ export async function handleInitMemory(
   await env.DB.prepare(
     `INSERT INTO memories (
       id, event_id, display_object_key, thumb_object_key,
-      contributor_alias, caption, width, height, mime_type, byte_size,
+      contributor_alias, caption, note, width, height, mime_type, byte_size,
       status, upload_grant_hash, upload_grant_expires_at, delete_token_hash,
       display_uploaded, thumb_uploaded, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, 0, 0, ?)`
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, 0, 0, ?)`
   )
     .bind(
       memoryId,
@@ -199,6 +200,7 @@ export async function handleInitMemory(
       thumbKey,
       parsed.data.contributorAlias ?? null,
       parsed.data.caption ?? null,
+      parsed.data.note ?? null,
       parsed.data.width,
       parsed.data.height,
       parsed.data.mimeType,
@@ -445,15 +447,44 @@ export async function handlePatchMemory(
     throw new HttpError(404, 'NOT_FOUND', 'Memory not found.');
   }
 
-  const nowIso = (deps.now ?? (() => new Date()))().toISOString();
-  const nextHiddenAt = parsed.data.hidden ? nowIso : null;
+  const currentNote = memory.note ?? null;
+  if (
+    parsed.data.note !== undefined &&
+    parsed.data.expectedNote !== undefined
+  ) {
+    const expectedNormalized =
+      parsed.data.expectedNote === null
+        ? null
+        : parsed.data.expectedNote.replace(/\r\n?/g, '\n').trim() || null;
+    if (expectedNormalized !== currentNote) {
+      throw new HttpError(
+        409,
+        'NOTE_CONFLICT',
+        'Someone else updated this note just now. Review the latest text before saving.',
+        { currentMemory: formatMemoryRecord(memory, event.public_id) }
+      );
+    }
+  }
 
-  await env.DB.prepare('UPDATE memories SET hidden_at = ? WHERE id = ?')
-    .bind(nextHiddenAt, memory.id)
+  const nowIso = (deps.now ?? (() => new Date()))().toISOString();
+  const nextHiddenAt =
+    parsed.data.hidden !== undefined
+      ? parsed.data.hidden
+        ? nowIso
+        : null
+      : memory.hidden_at;
+  const nextNote =
+    parsed.data.note !== undefined ? parsed.data.note : currentNote;
+
+  await env.DB.prepare('UPDATE memories SET hidden_at = ?, note = ? WHERE id = ?')
+    .bind(nextHiddenAt, nextNote, memory.id)
     .run();
 
   return {
-    memory: formatMemoryRecord({ ...memory, hidden_at: nextHiddenAt }, event.public_id),
+    memory: formatMemoryRecord(
+      { ...memory, hidden_at: nextHiddenAt, note: nextNote },
+      event.public_id
+    ),
   };
 }
 

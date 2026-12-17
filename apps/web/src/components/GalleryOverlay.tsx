@@ -1,4 +1,5 @@
-import { ArrowLeft, EyeOff, ImagePlus, Sparkles } from 'lucide-react';
+import { ArrowLeft, EyeOff, ImagePlus, Play } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import {
   formatMemoryAltText,
   formatMemoryTimestamp,
@@ -13,9 +14,8 @@ interface GalleryOverlayProps {
 }
 
 /**
- * Accessible DOM tray / gallery view giving every visitor a deterministic route
- * to every photo inside the globe (public demo samples or real shared event photos),
- * even when WebGL is unavailable or many uploads are present.
+ * Warm paper album integrated cleanly into the room (Section 9 & 17.3).
+ * Mounts in its own fixed layer so the 3D globe behind remains mounted and unshrunk.
  */
 export function GalleryOverlay({ reducedMotion }: GalleryOverlayProps) {
   const experienceState = useKeepsakeStore((s) => s.experienceState);
@@ -23,15 +23,17 @@ export function GalleryOverlay({ reducedMotion }: GalleryOverlayProps) {
   const isPublicSampleDemo = useKeepsakeStore((s) => s.isPublicSampleDemo);
   const memories = useKeepsakeStore((s) => s.memories);
   const activeToken = useKeepsakeStore((s) => s.activeToken);
+  const lastAlbumFocusId = useKeepsakeStore((s) => s.lastAlbumFocusId);
   const selectMemory = useKeepsakeStore((s) => s.selectMemory);
   const closeGallery = useKeepsakeStore((s) => s.closeGallery);
   const openUpload = useKeepsakeStore((s) => s.openUpload);
+  const openSlideshow = useKeepsakeStore((s) => s.openSlideshow);
   const setCreateModalOpen = useKeepsakeStore((s) => s.setCreateModalOpen);
 
   const open = experienceState === 'gallery';
   const trapRef = useFocusTrap(open);
-
-  if (!open) return null;
+  const tileButtonRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
+  const backButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const isHost = !isPublicSampleDemo && event?.role === 'admin';
   const canContribute =
@@ -43,132 +45,176 @@ export function GalleryOverlay({ reducedMotion }: GalleryOverlayProps) {
     );
 
   const visibleList = isHost ? memories : memories.filter((m) => !m.hidden);
+  const visibleGuestCount = memories.filter((m) => !m.hidden).length;
   const totalCount = visibleList.length;
+
+  // Restore focus cleanly to the last viewed photo tile (or Back to globe, never Create!) when opening/returning
+  useEffect(() => {
+    if (!open) return;
+    const raf = window.requestAnimationFrame(() => {
+      if (lastAlbumFocusId) {
+        const target = tileButtonRefs.current.get(lastAlbumFocusId);
+        if (target) {
+          target.focus({ preventScroll: false });
+          return;
+        }
+      }
+      backButtonRef.current?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [open, lastAlbumFocusId]);
+
+  if (!open) return null;
+
+  const canStartSlideshow = visibleGuestCount >= 2;
 
   return (
     <section
-      className={`gallery-overlay ${reducedMotion ? 'reduced' : ''}`}
-      aria-label={isPublicSampleDemo ? 'Sample memories tray' : 'Browse memories'}
+      className={`album-overlay ${reducedMotion ? 'is-reduced' : ''}`}
+      aria-label={isPublicSampleDemo ? 'Sample photos' : `${event?.title ?? 'Shared'} photos`}
       data-testid="memory-gallery"
     >
-      <div ref={trapRef} className="gallery-inner" tabIndex={-1}>
-        <header className="gallery-header">
-          <div>
-            <p className="gallery-eyebrow">
-              {isPublicSampleDemo
-                ? 'Public Demo · Sample Memories'
-                : `${event?.year ?? 2026} Keepsake · ${totalCount} ${
-                    totalCount === 1 ? 'memory' : 'memories'
-                  }`}
-            </p>
-            <h2 className="gallery-heading">
-              {isPublicSampleDemo
-                ? 'Inside the demo snow globe'
-                : event?.title ?? 'Shared Memories'}
-            </h2>
-          </div>
-
-          <div className="gallery-header-actions">
-            {isPublicSampleDemo && (
-              <button
-                type="button"
-                className="secondary-btn"
-                onClick={() => {
-                  closeGallery(reducedMotion);
-                  setCreateModalOpen(true);
-                }}
-              >
-                <Sparkles size={15} aria-hidden="true" />
-                <span>Create yours</span>
-              </button>
-            )}
-            {canContribute && (
-              <button
-                type="button"
-                className="secondary-btn"
-                onClick={openUpload}
-              >
-                <ImagePlus size={16} aria-hidden="true" />
-                <span>Add memory</span>
-              </button>
-            )}
+      <div
+        ref={trapRef}
+        className={`album-inner ${totalCount <= 4 ? 'is-compact-collection' : ''}`}
+        tabIndex={-1}
+      >
+        <header className="album-header">
+          <div className="album-top-row">
             <button
+              ref={backButtonRef}
               type="button"
-              className="primary-btn"
+              className="album-back-link"
               onClick={() => closeGallery(reducedMotion)}
               data-testid="back-to-globe-button"
             >
               <ArrowLeft size={16} aria-hidden="true" />
-              <span>Return to Globe</span>
+              <span>Back to globe</span>
             </button>
+
+            <div className="album-header-actions">
+              {canStartSlideshow && (
+                <button
+                  type="button"
+                  className="album-secondary-link"
+                  onClick={() => openSlideshow()}
+                  data-testid="play-slideshow-button"
+                >
+                  <Play size={14} aria-hidden="true" />
+                  <span>Play slideshow</span>
+                </button>
+              )}
+
+              {canContribute && (
+                <button
+                  type="button"
+                  className="cranberry-btn album-primary-cta"
+                  onClick={openUpload}
+                  data-testid="album-add-photos-button"
+                >
+                  <ImagePlus size={15} aria-hidden="true" />
+                  <span>Add photos</span>
+                </button>
+              )}
+
+              {isPublicSampleDemo && (
+                <button
+                  type="button"
+                  className="cranberry-btn album-primary-cta"
+                  onClick={() => setCreateModalOpen(true)}
+                  data-testid="album-create-globe-button"
+                >
+                  Create a globe
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="album-title-row">
+            <h2 className="album-heading">
+              {isPublicSampleDemo
+                ? 'Sample photos'
+                : event?.title ?? 'Shared photos'}
+            </h2>
+            {!isPublicSampleDemo && (
+              <p className="album-count-line">
+                {totalCount} {totalCount === 1 ? 'photo' : 'photos'}
+              </p>
+            )}
           </div>
         </header>
 
         {visibleList.length === 0 ? (
-          <div className="gallery-empty">
-            <p className="gallery-empty-title">No memories placed yet</p>
-            <p className="gallery-empty-copy">
+          <div className="album-empty">
+            <p className="album-empty-title">No photos placed yet</p>
+            <p className="album-empty-copy">
               {canContribute
-                ? 'Each photograph you add floats gently inside the snow globe and reveals when someone shakes it.'
-                : 'No photos have been added to this keepsake yet. Check back once your host or guests share moments.'}
+                ? 'Your globe is ready for its first photo.'
+                : 'Photos will appear here as they’re added.'}
             </p>
             {canContribute && (
               <button
                 type="button"
-                className="primary-btn"
+                className="cranberry-btn"
                 onClick={openUpload}
               >
-                <ImagePlus size={16} aria-hidden="true" />
-                <span>Add your first memory</span>
+                Add photos
               </button>
             )}
           </div>
         ) : (
-          <ul className="gallery-grid" role="list">
+          <ul className="album-grid" role="list">
             {visibleList.map((memory, idx) => {
-              const fallbackLabel = `Memory ${idx + 1} of ${totalCount}`;
+              const fallbackLabel = `Memory ${idx + 1}`;
               const cardTitle = memory.caption?.trim() || fallbackLabel;
-              const sample = isSampleMemory(memory) || isPublicSampleDemo;
+              const sample = isSampleMemory(memory);
+              const dateLabel = sample
+                ? memory.displayDateLabel
+                : memory.contributorAlias
+                  ? `${memory.contributorAlias} · ${formatMemoryTimestamp(memory.createdAt)}`
+                  : formatMemoryTimestamp(memory.createdAt);
+
+              // Section 13.1 item 5: include physical globe prop hint in accessible description for sample tiles
+              const ariaLabel = sample
+                ? `${cardTitle}. ${memory.propHint} ${memory.displayDateLabel}.`
+                : `${formatMemoryAltText(memory)} (${idx + 1} of ${totalCount})`;
+
               return (
-                <li key={memory.id} className="gallery-item">
+                <li key={memory.id} className="album-item">
                   <button
+                    ref={(el) => {
+                      tileButtonRefs.current.set(memory.id, el);
+                    }}
                     type="button"
-                    className={`gallery-polaroid-btn ${memory.hidden ? 'is-hidden' : ''}`}
+                    className={`album-print-tile ${memory.hidden ? 'is-hidden' : ''}`}
                     onClick={() => selectMemory(memory.id)}
-                    aria-label={
-                      memory.caption
-                        ? `${formatMemoryAltText(memory)} (${idx + 1} of ${totalCount})`
-                        : fallbackLabel
-                    }
+                    aria-label={ariaLabel}
+                    data-testid={`album-tile-${memory.id}`}
                   >
-                    <span className="gallery-thumb-box">
+                    <span className="album-thumb-box">
                       <AuthenticatedImage
                         memory={memory}
                         variant="thumb"
                         token={activeToken}
-                        className="gallery-thumb-img"
-                        altOverride={cardTitle}
+                        className="album-thumb-img"
+                        style={
+                          sample
+                            ? { objectPosition: memory.thumbObjectPosition }
+                            : undefined
+                        }
+                        altOverride={sample ? memory.imageAlt : cardTitle}
                       />
-                      {sample && (
-                        <span className="gallery-sample-badge">Sample</span>
-                      )}
                       {memory.hidden && isHost && (
-                        <span className="gallery-hidden-badge">
+                        <span className="album-hidden-badge">
                           <EyeOff size={12} aria-hidden="true" /> Hidden
                         </span>
                       )}
                     </span>
-                    <span className="gallery-card-meta">
-                      <span className="gallery-card-caption">{cardTitle}</span>
-                      <span className="gallery-card-alias">
-                        {sample
-                          ? isSampleMemory(memory)
-                            ? memory.displayDateLabel
-                            : 'Sample memory'
-                          : memory.contributorAlias
-                            ? `Shared by ${memory.contributorAlias}`
-                            : formatMemoryTimestamp(memory.createdAt)}
+                    <span className="album-tile-meta">
+                      <span className="album-tile-caption" title={cardTitle}>
+                        {cardTitle}
                       </span>
+                      <span className="album-tile-date">{dateLabel}</span>
                     </span>
                   </button>
                 </li>

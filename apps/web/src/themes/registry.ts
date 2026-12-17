@@ -21,6 +21,7 @@ export interface ThemeConfig {
     wood: string;
     woodDark: string;
     snow: string;
+    snowShade: string;
     ivory: string;
     slateBlue: string;
   };
@@ -34,12 +35,11 @@ export interface ThemeConfig {
     hearthIntensity: number;
   };
   particles: {
-    /** Individually readable idle interior flakes (hero + soft mid/front depth bands). */
+    /** Idle interior snow count inside glass dome (Section 7 budgets). */
     interiorCount: Record<VisualQuality, number>;
-    /** Slower exterior window snowfall outside the glass dome. */
-    ambientCount: Record<VisualQuality, number>;
+    /** Extra burst pool lifted from near ground during Shake (Section 8 budgets). */
+    shakeBurstCount: Record<VisualQuality, number>;
     flakeColor: string;
-    exteriorFlakeColor: string;
     calmDriftSpeed: number;
     shakeBurstSpeed: number;
     settleSeconds: number;
@@ -52,7 +52,6 @@ export interface ThemeConfig {
     frameColor: string;
     backColor: string;
     ornamentColors: [string, string, string];
-    /** Floating cards showcased inside the globe (full set always reachable via Browse tray). */
     maxResidentTextures: Record<VisualQuality, number>;
   };
   transitions: {
@@ -61,95 +60,101 @@ export interface ThemeConfig {
     archiveMs: number;
     arrivalMs: number;
     shuffleMs: number;
+    propRevealMs: number;
   };
   audioScaleHz: number[];
 }
 
-const BLUE_HOUR_BASE: Omit<ThemeConfig, 'id' | 'name' | 'editionLabel' | 'implemented'> = {
+const WARM_DAYLIGHT_BASE: Omit<
+  ThemeConfig,
+  'id' | 'name' | 'editionLabel' | 'implemented'
+> = {
   palette: {
-    background: '#101E2D',
-    backgroundInner: '#31495D',
-    pine: '#203B31',
-    pineLight: '#2E5345',
-    pineRear: '#1E3434',
-    burgundy: '#7A2432',
-    amber: '#F2B66A',
-    brass: '#B58B52',
-    wood: '#4B2F21',
-    woodDark: '#2D1B16',
-    snow: '#F3EFE7',
-    ivory: '#F6F0E5',
-    slateBlue: '#31495D',
+    background: '#F6EFE2',
+    backgroundInner: '#FAF6EE',
+    pine: '#1F4639',
+    pineLight: '#2E5B4B',
+    pineRear: '#38584F',
+    burgundy: '#822F37',
+    amber: '#FFC77D',
+    brass: '#9D7B46',
+    wood: '#563222',
+    woodDark: '#361E14',
+    snow: '#F7F3EA',
+    snowShade: '#B8C8C3',
+    ivory: '#FAF6EE',
+    slateBlue: '#6D8582',
   },
   lighting: {
-    ambientIntensity: 0.44,
-    keyColor: '#BFD6EE',
-    keyIntensity: 1.25,
-    fillColor: '#4B6B8A',
-    fillIntensity: 0.52,
-    hearthColor: '#F5B05A',
-    hearthIntensity: 2.55,
+    // Warm winter morning daylight through high upper-left window + cool sage room fill + warm hearth accents
+    ambientIntensity: 0.68,
+    keyColor: '#FFF4E2',
+    keyIntensity: 1.55,
+    fillColor: '#B8C8C3',
+    fillIntensity: 0.64,
+    hearthColor: '#FFC77D',
+    hearthIntensity: 2.1,
   },
   particles: {
-    interiorCount: { low: 18, medium: 28, high: 36 },
-    ambientCount: { low: 10, medium: 18, high: 26 },
-    flakeColor: '#F8F6F0',
-    exteriorFlakeColor: '#C9DDF0',
-    calmDriftSpeed: 0.12,
-    shakeBurstSpeed: 2.55,
-    settleSeconds: 2.75,
+    interiorCount: { low: 12, medium: 22, high: 32 },
+    shakeBurstCount: { low: 20, medium: 46, high: 78 },
+    flakeColor: '#FFFDF8',
+    calmDriftSpeed: 0.16,
+    shakeBurstSpeed: 2.35,
+    settleSeconds: 2.4,
   },
   base: {
     material: 'walnut',
-    plaqueColor: '#B58B52',
+    plaqueColor: '#9A7843',
   },
   tokenStyle: {
-    frameColor: '#F6F0E5',
-    backColor: '#E8DEC8',
-    ornamentColors: ['#7A2432', '#203B31', '#B58B52'],
-    maxResidentTextures: { low: 3, medium: 3, high: 3 },
+    frameColor: '#FAF6EE',
+    backColor: '#EFE7D8',
+    ornamentColors: ['#822F37', '#183B32', '#9A7843'],
+    maxResidentTextures: { low: 1, medium: 1, high: 1 },
   },
   transitions: {
-    galleryMs: 420,
-    shareMs: 360,
-    archiveMs: 360,
-    arrivalMs: 1350,
-    shuffleMs: 1200,
+    galleryMs: 200,
+    shareMs: 200,
+    archiveMs: 200,
+    arrivalMs: 750,
+    shuffleMs: 1240,
+    propRevealMs: 440,
   },
   audioScaleHz: [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5],
 };
 
 export const THEME_REGISTRY: Record<ThemeId, ThemeConfig> = {
   snowglobe: {
-    ...BLUE_HOUR_BASE,
+    ...WARM_DAYLIGHT_BASE,
     id: 'snowglobe',
     name: 'Snowglobe Shuffle',
-    editionLabel: 'Blue Hour Edition',
+    editionLabel: 'Snowglobe Shuffle',
     implemented: true,
   },
   'ornament-tree': {
-    ...BLUE_HOUR_BASE,
+    ...WARM_DAYLIGHT_BASE,
     id: 'ornament-tree',
     name: 'Heirloom Tree',
     editionLabel: 'Future Edition',
     implemented: false,
   },
   wreath: {
-    ...BLUE_HOUR_BASE,
+    ...WARM_DAYLIGHT_BASE,
     id: 'wreath',
     name: 'Evergreen Wreath',
     editionLabel: 'Future Edition',
     implemented: false,
   },
   'gift-box': {
-    ...BLUE_HOUR_BASE,
+    ...WARM_DAYLIGHT_BASE,
     id: 'gift-box',
     name: 'Keepsake Parcel',
     editionLabel: 'Future Edition',
     implemented: false,
   },
   'winter-village': {
-    ...BLUE_HOUR_BASE,
+    ...WARM_DAYLIGHT_BASE,
     id: 'winter-village',
     name: 'Winter Village',
     editionLabel: 'Future Edition',

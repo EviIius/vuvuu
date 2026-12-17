@@ -675,4 +675,157 @@ describe('Keepsake Worker API', () => {
       .get() as { c: number };
     expect(remainingChunks.c).toBe(0);
   });
+
+  it('persists optional gift dedications, back-of-print notes, and detects note edit conflicts', async () => {
+    const { env } = createTestEnv();
+    const app = createWorkerApp({ verifyTurnstile: async () => true });
+
+    // Create event with multiline gift dedication
+    const createRes = await app.fetch(
+      jsonReq('/v1/events', 'POST', {
+        title: "Christmas Eve at Nana's",
+        year: 2026,
+        giftRecipient: 'Nana',
+        giftMessage: 'For every snowy walk home\nand every cookie you saved for us.',
+        giftSignature: 'Love, Liv and Sam',
+      }),
+      env
+    );
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as CreateEventResponse;
+    expect(created.event.giftRecipient).toBe('Nana');
+    expect(created.event.giftMessage).toBe(
+      'For every snowy walk home\nand every cookie you saved for us.'
+    );
+    expect(created.event.giftSignature).toBe('Love, Liv and Sam');
+
+    // View link sees exact dedication
+    const viewRes = await app.fetch(
+      jsonReq(`/v1/events/${created.event.publicId}`, 'GET', undefined, {
+        Authorization: `Bearer ${created.tokens.viewToken}`,
+      }),
+      env
+    );
+    expect(viewRes.status).toBe(200);
+    const viewed = (await viewRes.json()) as { event: CreateEventResponse['event'] };
+    expect(viewed.event.giftMessage).toBe(created.event.giftMessage);
+
+    // Non-admin cannot patch dedication
+    const guestPatch = await app.fetch(
+      jsonReq(
+        `/v1/events/${created.event.publicId}`,
+        'PATCH',
+        { giftMessage: 'Unauthorized edit' },
+        { Authorization: `Bearer ${created.tokens.contributeToken}` }
+      ),
+      env
+    );
+    expect(guestPatch.status).toBe(403);
+
+    // Owner can edit and clear dedication
+    const clearPatch = await app.fetch(
+      jsonReq(
+        `/v1/events/${created.event.publicId}`,
+        'PATCH',
+        { giftRecipient: null, giftMessage: null, giftSignature: null },
+        { Authorization: `Bearer ${created.tokens.adminToken}` }
+      ),
+      env
+    );
+    expect(clearPatch.status).toBe(200);
+    const cleared = (await clearPatch.json()) as { event: CreateEventResponse['event'] };
+    expect(cleared.event.giftRecipient).toBeNull();
+    expect(cleared.event.giftMessage).toBeNull();
+    expect(cleared.event.giftSignature).toBeNull();
+
+    // Upload memory with initial back-of-print note
+    const webp = makeFakeWebp(256);
+    const initRes = await app.fetch(
+      jsonReq(
+        `/v1/events/${created.event.publicId}/memories/init`,
+        'POST',
+        {
+          caption: 'The last present',
+          note: 'We ran out of ribbon before midnight.',
+          width: 800,
+          height: 600,
+          mimeType: 'image/webp',
+          displayByteSize: webp.byteLength,
+          thumbByteSize: webp.byteLength,
+        },
+        { Authorization: `Bearer ${created.tokens.contributeToken}` }
+      ),
+      env
+    );
+    expect(initRes.status).toBe(201);
+    const { memoryId, uploadGrant } = (await initRes.json()) as InitMemoryResponse;
+
+    for (const variant of ['display', 'thumb'] as const) {
+      const up = await app.fetch(
+        new Request(
+          `https://api.keepsake.test/v1/events/${created.event.publicId}/memories/${memoryId}/${variant}`,
+          {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'image/webp',
+              'X-Keepsake-Upload-Grant': uploadGrant,
+            },
+            body: webp,
+          }
+        ),
+        env
+      );
+      expect(up.status).toBe(200);
+    }
+
+    const completeRes = await app.fetch(
+      jsonReq(
+        `/v1/events/${created.event.publicId}/memories/${memoryId}/complete`,
+        'POST',
+        undefined,
+        { 'X-Keepsake-Upload-Grant': uploadGrant }
+      ),
+      env
+    );
+    expect(completeRes.status).toBe(200);
+    const completed = (await completeRes.json()) as { memory: { note: string | null } };
+    expect(completed.memory.note).toBe('We ran out of ribbon before midnight.');
+
+    // Owner updates note with matching expectedNote
+    const noteUpdate = await app.fetch(
+      jsonReq(
+        `/v1/events/${created.event.publicId}/memories/${memoryId}`,
+        'PATCH',
+        {
+          note: 'A sprig from the tree did the trick.',
+          expectedNote: 'We ran out of ribbon before midnight.',
+        },
+        { Authorization: `Bearer ${created.tokens.adminToken}` }
+      ),
+      env
+    );
+    expect(noteUpdate.status).toBe(200);
+
+    // Concurrent edit with stale expectedNote returns 409 NOTE_CONFLICT with currentMemory
+    const staleUpdate = await app.fetch(
+      jsonReq(
+        `/v1/events/${created.event.publicId}/memories/${memoryId}`,
+        'PATCH',
+        {
+          note: 'Stale draft overwrite',
+          expectedNote: 'We ran out of ribbon before midnight.',
+        },
+        { Authorization: `Bearer ${created.tokens.adminToken}` }
+      ),
+      env
+    );
+    expect(staleUpdate.status).toBe(409);
+    const conflictBody = (await staleUpdate.json()) as {
+      error: { code: string; details?: { currentMemory?: { note?: string } } };
+    };
+    expect(conflictBody.error.code).toBe('NOTE_CONFLICT');
+    expect(conflictBody.error.details?.currentMemory?.note).toBe(
+      'A sprig from the tree did the trick.'
+    );
+  });
 });

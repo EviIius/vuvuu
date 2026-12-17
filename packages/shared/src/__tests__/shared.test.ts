@@ -5,6 +5,8 @@ import {
   buildEventHash,
   buildFullCapabilityUrl,
   buildManageHash,
+  computeLitEaveBulbCount,
+  countGraphemes,
   CreateEventRequestSchema,
   InitMemoryRequestSchema,
   KEEPSAKE_LIMITS,
@@ -133,5 +135,33 @@ describe('schemas', () => {
         thumbByteSize: 50_000,
       })
     ).toThrow();
+  });
+
+  it('counts graphemes accurately for emoji and accented dedication/note limits', () => {
+    expect(countGraphemes('Nana 🎄')).toBe(6);
+    const parsed = CreateEventRequestSchema.parse({
+      title: 'Christmas Eve at Nana’s',
+      year: 2026,
+      giftRecipient: '  Nana  ',
+      giftMessage: 'Line one\r\nLine two',
+      giftSignature: '  Love, Liv & Sam  ',
+    });
+    expect(parsed.giftRecipient).toBe('Nana');
+    expect(parsed.giftMessage).toBe('Line one\nLine two');
+    expect(parsed.giftSignature).toBe('Love, Liv & Sam');
+  });
+});
+
+describe('eave light thresholds', () => {
+  it('maps 0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 24 -> 25 photos to 0 -> 1 -> 2 -> 3 -> 3 -> 4 -> 8 -> 8 lit bulbs', () => {
+    const inputs = [0, 1, 2, 3, 4, 5, 8, 12, 18, 24, 25];
+    const expected = [0, 1, 2, 3, 3, 4, 5, 6, 7, 8, 8];
+    expect(inputs.map((n) => computeLitEaveBulbCount(n))).toEqual(expected);
+  });
+
+  it('rescales thresholds cleanly when an event memory cap is below 24', () => {
+    expect(computeLitEaveBulbCount(0, 8)).toBe(0);
+    expect(computeLitEaveBulbCount(8, 8)).toBeGreaterThanOrEqual(4);
+    expect(computeLitEaveBulbCount(8, 8)).toBeLessThanOrEqual(8);
   });
 });

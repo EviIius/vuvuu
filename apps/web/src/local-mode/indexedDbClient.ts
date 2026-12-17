@@ -38,6 +38,9 @@ interface LocalEventRow {
   year: number;
   title: string;
   themeId: ThemeId;
+  giftRecipient?: string | null;
+  giftMessage?: string | null;
+  giftSignature?: string | null;
   viewToken: string;
   contributeToken: string;
   adminToken: string;
@@ -53,6 +56,7 @@ interface LocalMemoryRow {
   eventPublicId: string;
   contributorAlias: string | null;
   caption: string | null;
+  note?: string | null;
   width: number;
   height: number;
   mimeType: AllowedImageMimeType;
@@ -179,6 +183,9 @@ export class DemoIndexedDbClient implements KeepsakeDataClient {
       year: event.year,
       title: event.title,
       themeId: event.themeId,
+      giftRecipient: event.giftRecipient ?? null,
+      giftMessage: event.giftMessage ?? null,
+      giftSignature: event.giftSignature ?? null,
       uploadsOpen: event.uploadsOpen,
       memoryCount: activeCount,
       memoryCap: event.memoryCap,
@@ -194,6 +201,7 @@ export class DemoIndexedDbClient implements KeepsakeDataClient {
       eventPublicId: row.eventPublicId,
       contributorAlias: row.contributorAlias,
       caption: row.caption,
+      note: row.note ?? null,
       width: row.width,
       height: row.height,
       mimeType: row.mimeType,
@@ -289,6 +297,9 @@ export class DemoIndexedDbClient implements KeepsakeDataClient {
       year: req.year,
       title: req.title.trim(),
       themeId: req.themeId ?? DEFAULT_THEME_ID,
+      giftRecipient: req.giftRecipient?.trim() || null,
+      giftMessage: req.giftMessage?.replace(/\r\n?/g, '\n').trim() || null,
+      giftSignature: req.giftSignature?.trim() || null,
       viewToken: randomBase64Url(24),
       contributeToken: randomBase64Url(24),
       adminToken: randomBase64Url(24),
@@ -399,6 +410,7 @@ export class DemoIndexedDbClient implements KeepsakeDataClient {
       eventPublicId: publicId,
       contributorAlias: payload.contributorAlias?.trim() || null,
       caption: payload.caption?.trim() || null,
+      note: payload.note?.replace(/\r\n?/g, '\n').trim() || null,
       width: payload.derivatives.displayWidth,
       height: payload.derivatives.displayHeight,
       mimeType: payload.derivatives.mimeType,
@@ -433,6 +445,18 @@ export class DemoIndexedDbClient implements KeepsakeDataClient {
     const updated: LocalEventRow = {
       ...event,
       title: patch.title !== undefined ? patch.title.trim() : event.title,
+      giftRecipient:
+        patch.giftRecipient !== undefined
+          ? patch.giftRecipient?.trim() || null
+          : (event.giftRecipient ?? null),
+      giftMessage:
+        patch.giftMessage !== undefined
+          ? patch.giftMessage?.replace(/\r\n?/g, '\n').trim() || null
+          : (event.giftMessage ?? null),
+      giftSignature:
+        patch.giftSignature !== undefined
+          ? patch.giftSignature?.trim() || null
+          : (event.giftSignature ?? null),
       uploadsOpen:
         patch.uploadsOpen !== undefined ? patch.uploadsOpen : event.uploadsOpen,
       closedAt:
@@ -478,7 +502,29 @@ export class DemoIndexedDbClient implements KeepsakeDataClient {
     if (!mem || mem.eventPublicId !== publicId || mem.deletedAt) {
       throw new ApiClientError(404, 'NOT_FOUND', 'Memory not found.');
     }
-    const updated: LocalMemoryRow = { ...mem, hidden: patch.hidden };
+    const currentNote = mem.note ?? null;
+    if (patch.note !== undefined && patch.expectedNote !== undefined) {
+      const expectedNormalized =
+        patch.expectedNote === null
+          ? null
+          : patch.expectedNote.replace(/\r\n?/g, '\n').trim() || null;
+      if (expectedNormalized !== currentNote) {
+        throw new ApiClientError(
+          409,
+          'NOTE_CONFLICT',
+          'Someone else updated this note just now. Review the latest text before saving.',
+          { currentMemory: this.toMemoryRecord(mem) }
+        );
+      }
+    }
+    const updated: LocalMemoryRow = {
+      ...mem,
+      hidden: patch.hidden !== undefined ? patch.hidden : mem.hidden,
+      note:
+        patch.note !== undefined
+          ? patch.note?.replace(/\r\n?/g, '\n').trim() || null
+          : currentNote,
+    };
     await db.put('memories', updated);
     return this.toMemoryRecord(updated);
   }
@@ -602,6 +648,7 @@ export class DemoIndexedDbClient implements KeepsakeDataClient {
         id: m.id,
         contributorAlias: m.contributorAlias,
         caption: m.caption,
+        note: m.note ?? null,
         width: m.width,
         height: m.height,
         mimeType: m.mimeType,
@@ -624,6 +671,9 @@ export class DemoIndexedDbClient implements KeepsakeDataClient {
         year: event.year,
         title: event.title,
         themeId: event.themeId,
+        giftRecipient: event.giftRecipient ?? null,
+        giftMessage: event.giftMessage ?? null,
+        giftSignature: event.giftSignature ?? null,
         uploadsOpen: event.uploadsOpen,
         createdAt: event.createdAt,
       },
@@ -642,6 +692,9 @@ export class DemoIndexedDbClient implements KeepsakeDataClient {
       year: parsed.event.year,
       themeId: parsed.event.themeId,
       familyDisplayName: parsed.family.displayName ?? undefined,
+      giftRecipient: parsed.event.giftRecipient ?? null,
+      giftMessage: parsed.event.giftMessage ?? null,
+      giftSignature: parsed.event.giftSignature ?? null,
     });
 
     for (const item of parsed.memories) {
@@ -654,6 +707,7 @@ export class DemoIndexedDbClient implements KeepsakeDataClient {
         eventPublicId: created.event.publicId,
         contributorAlias: item.contributorAlias,
         caption: item.caption,
+        note: item.note ?? null,
         width: item.width,
         height: item.height,
         mimeType: item.mimeType,
