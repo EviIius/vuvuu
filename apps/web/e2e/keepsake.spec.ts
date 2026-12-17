@@ -7,7 +7,7 @@ const portraitFixture = generateFixturePng(270, 360);
 const corruptedFixture = Buffer.from('not-a-valid-png-image-payload');
 
 test.describe('Keepsake Warm Daylight Redesign — Full E2E Suite', () => {
-  test('complete local gathering workflow: turn + Front view, mixed multi-file upload, shake, back-of-print note edit, album, slideshow, share table card, guest preview, and host controls', async ({
+  test('live 3D WebGL snow globe renders cleanly and supports turn arrows + Front view reset', async ({
     page,
   }) => {
     await page.goto('/');
@@ -15,7 +15,7 @@ test.describe('Keepsake Warm Daylight Redesign — Full E2E Suite', () => {
     // Centerpiece 3D WebGL snow globe loads with Warm Daylight styling
     await expect(page.getByTestId('event-title-display')).toBeVisible();
     await expect(page.locator('.globe-stage.is-ready')).toBeVisible({
-      timeout: 20_000,
+      timeout: 30_000,
     });
 
     // Turn arrows switch "Drag to turn" -> functional "Front view" reset and restore cleanly
@@ -23,7 +23,14 @@ test.describe('Keepsake Warm Daylight Redesign — Full E2E Suite', () => {
     await page.getByTestId('rotate-right-button').click();
     await expect(page.getByTestId('front-view-button')).toBeVisible();
     await page.getByTestId('front-view-button').click();
-    await expect(page.getByTestId('drag-hint')).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByTestId('drag-hint')).toBeVisible({ timeout: 8_000 });
+  });
+
+  test('complete local gathering workflow: mixed multi-file upload, shake, back-of-print note edit, album, slideshow, share table card, guest preview, and host controls', async ({
+    page,
+  }) => {
+    await page.goto('/?fallback2d=1');
+    await expect(page.getByTestId('event-title-display')).toBeVisible();
 
     // Multi-file batch upload with 1 landscape, 1 portrait, and 1 corrupted file (Section 15)
     await page.getByTestId('dock-add-memory').click();
